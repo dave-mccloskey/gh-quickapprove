@@ -388,9 +388,12 @@ test('PR-only token stays approved after refresh without reading review commits'
   const page = await prPage();
   const approve = page.getByRole('button', {name: 'Quick approve', exact: true});
   await expect(approve).toBeVisible();
-  const box = await approve.boundingBox();
-  expect(box.width).toBe(32);
-  expect(box.height).toBe(32);
+  const reviewBox = await page.locator('button.review').boundingBox();
+  for (const control of [approve, ...(await page.locator('.qa-stack a').all())]) {
+    const box = await control.boundingBox();
+    expect(box.height).toBe(reviewBox.height);
+    expect(box.y).toBe(reviewBox.y);
+  }
   await approve.click();
   await expect(
     page.getByRole('button', {name: 'You approved this PR', exact: true}),
