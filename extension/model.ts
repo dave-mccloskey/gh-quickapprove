@@ -31,7 +31,18 @@ export interface Review {
 export type PendingReviewAction = 'lock' | 'changes' | 'comment' | 'approve';
 export type ReviewAction = Exclude<PendingReviewAction, 'lock'>;
 
+export interface StackNeighbor {
+  number: number;
+  merged: boolean;
+}
+
+export interface StackNeighbors {
+  up: StackNeighbor | null;
+  down: StackNeighbor | null;
+}
+
 export interface ViewState {
+  stack?: StackNeighbors | null;
   shortcutEnabled?: boolean;
   kind: string;
   label: string;
@@ -80,6 +91,7 @@ export interface MessageSender {
 }
 
 export interface GitHubApi {
+  stack(target: PrTarget, token: string, traceId?: string): Promise<StackNeighbors | null>;
   submitReview(
     reviewId: string,
     action: ReviewAction,

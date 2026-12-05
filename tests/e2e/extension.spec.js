@@ -84,6 +84,23 @@ async function launchContext({viewport = {width: 1440, height: 900}, deviceScale
   await context.route('https://api.github.com/**', async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
+    if (path === '/repos/example/widget/stacks') {
+      expect(request.method()).toBe('GET');
+      expect(new URL(request.url()).searchParams.get('pull_request')).toMatch(/^\d+$/);
+      if (server.stackGate) await server.stackGate;
+      return route.fulfill({
+        json: server.stackEntry
+          ? [
+              {
+                pull_requests: server.stackEntry.stack.entries.nodes.map(({pullRequest}) => ({
+                  number: pullRequest.number,
+                  merged_at: pullRequest.merged ? '2026-01-01T00:00:00Z' : null,
+                })),
+              },
+            ]
+          : [],
+      });
+    }
     const payload = request.postDataJSON();
     server.requests.push({path, method: request.method(), ...payload});
     expect(path).toBe('/graphql');
@@ -91,6 +108,8 @@ async function launchContext({viewport = {width: 1440, height: 900}, deviceScale
     const operation = payload.query.match(/(?:query|mutation)\s+(QuickApprove\w+)/)?.[1];
     if (server.invalid || request.headers().authorization === 'Bearer bad')
       return route.fulfill({status: 401, json: {message: 'Bad credentials'}});
+    if (operation === 'QuickApproveStack')
+      return route.fulfill({json: {errors: [{message: 'Stack field unavailable'}]}});
     if (operation === 'QuickApproveUser')
       return route.fulfill({json: {data: {viewer: server.user}}});
     if (operation === 'QuickApproveSubmitReview') {
@@ -1811,4 +1830,48 @@ test('holding Shift+L cannot submit again after the pending review refreshes', a
     await page.keyboard.up('l');
     await page.keyboard.up('Shift');
   }
+});
+
+test('stack navigation loads independently and opens the merged neighbor', async () => {
+  await connect();
+  let release;
+  server.stackGate = new Promise((resolve) => {
+    release = resolve;
+  });
+  server.stackEntry = {
+    position: 2,
+    stack: {
+      size: 3,
+      entries: {
+        nodes: [
+          {position: 1, pullRequest: {number: 9, merged: true}},
+          {position: 2, pullRequest: {number: 23, merged: false}},
+          {position: 3, pullRequest: {number: 47, merged: false}},
+        ],
+      },
+    },
+  };
+  const page = await prPage();
+  try {
+    await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeEnabled();
+    await expect(page.getByRole('link', {name: 'Checking stack…'})).toHaveCount(2);
+    await expect(page.getByRole('link', {name: 'Checking stack…'}).first()).toBeDisabled();
+  } finally {
+    release();
+  }
+  await expect(page.getByRole('link', {name: 'Upstack to #47'})).toHaveAttribute(
+    'href',
+    '/example/widget/pull/47',
+  );
+  const down = page.getByRole('link', {name: 'Downstack to #9 (merged)'});
+  await expect(down).toHaveAttribute('data-merged', 'true');
+  await page.locator('.qa-root').screenshot({path: 'test-results/stack-mid-merged.png'});
+  server.stackEntry.position = 1;
+  await down.click();
+  await expect(page).toHaveURL('https://github.com/example/widget/pull/9');
+  await expect(page.getByRole('link', {name: 'At bottom of stack'})).toBeDisabled();
+  const up = page.getByRole('link', {name: 'Upstack to #23'});
+  server.stackEntry = null;
+  await up.click();
+  await expect(page.getByRole('link', {name: 'No stack for this PR'})).toHaveCount(2);
 });

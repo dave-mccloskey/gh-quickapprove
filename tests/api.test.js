@@ -273,3 +273,23 @@ test('partial pending review submission errors retain an uncertain outcome', asy
     (error) => error.status === undefined,
   );
 });
+
+test('stack neighbors follow GitHub stack order and preserve merge status', async () => {
+  const api = createApi(async (url, options) => {
+    assert.equal(url, 'https://api.github.com/repos/acme/widget/stacks?pull_request=23');
+    assert.equal(options.redirect, 'error');
+    return Response.json([
+      {
+        pull_requests: [
+          {number: 37, merged_at: '2026-01-01T00:00:00Z'},
+          {number: 23, merged_at: null},
+          {number: 19, merged_at: null},
+        ],
+      },
+    ]);
+  });
+  assert.deepEqual(await api.stack(target, 'fake-token'), {
+    up: {number: 19, merged: false},
+    down: {number: 37, merged: true},
+  });
+});

@@ -82,6 +82,59 @@ export function createApi(
     }
   }
   return {
+    stack: async (target, token, traceId) => {
+      const endpoint = 'stack';
+      const spanId = crypto.randomUUID();
+      const fields = {endpoint, spanId, traceId};
+      emitDiagnostic(trace, 'api.begin', fields);
+      try {
+        const path = `repos/${target.owner}/${target.repo}/stacks?pull_request=${target.number}`;
+        const response = await fetcher(`https://api.github.com/${path}`, {
+          headers: {
+            Accept: 'application/vnd.github+json',
+            Authorization: `Bearer ${token}`,
+            'X-GitHub-Api-Version': '2026-03-10',
+          },
+          credentials: 'omit',
+          redirect: 'error',
+          cache: 'no-store',
+          signal: AbortSignal.timeout(timing.apiRequestMs),
+        });
+        emitDiagnostic(trace, 'api.headers', {...fields, status: response.status});
+        if (!response.ok) throw new GitHubError(response.status, response.status === 429);
+        const stacks = await response.json();
+        if (!Array.isArray(stacks) || stacks.length > 1) throw new Error('Invalid stack response');
+        let neighbors = null;
+        if (stacks.length) {
+          const pulls: {number: number; merged_at: string | null}[] = stacks[0].pull_requests;
+          if (
+            !Array.isArray(pulls) ||
+            !pulls.every(
+              (pr) =>
+                pr &&
+                Number.isSafeInteger(pr.number) &&
+                pr.number > 0 &&
+                (pr.merged_at === null || typeof pr.merged_at === 'string'),
+            )
+          )
+            throw new Error('Invalid stack entries');
+          const index = pulls.findIndex((pr) => pr.number === target.number);
+          if (index < 0) throw new Error('Missing stack entry');
+          const neighbor = (i: number) =>
+            pulls[i] ? {number: pulls[i].number, merged: pulls[i].merged_at !== null} : null;
+          neighbors = {up: neighbor(index + 1), down: neighbor(index - 1)};
+        }
+        emitDiagnostic(trace, 'api.end', {...fields, outcome: 'ok'});
+        return neighbors;
+      } catch (error) {
+        emitDiagnostic(trace, 'api.end', {
+          ...fields,
+          outcome: 'error',
+          ...diagnosticErrorFields(error),
+        });
+        throw error;
+      }
+    },
     submitReview: async (reviewId, action, token, traceId) => {
       const events = {changes: 'REQUEST_CHANGES', comment: 'COMMENT', approve: 'APPROVE'};
       if (!reviewId || !Object.hasOwn(events, action)) throw new Error('Invalid review submission');

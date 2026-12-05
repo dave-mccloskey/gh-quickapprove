@@ -55,6 +55,17 @@ export function createService({
       }
       return manageCredential(message);
     }
+    if (message.op === 'stack') {
+      const credential = await storage.get<Credential>('credential');
+      if (
+        !credential ||
+        credential.invalid ||
+        credential.user.login.toLowerCase() !== message.pageUser?.toLowerCase()
+      )
+        return {kind: 'error', label: 'Connect your GitHub account to check the stack'};
+      const stack = await api.stack(target, credential.token, message.traceId);
+      return {kind: 'stack', label: '', stack};
+    }
     if (message.op === 'openSettings') {
       await openSettings();
       return {kind: 'setup', label: 'Set up Quick Approve'};
@@ -448,7 +459,9 @@ function authorize(message: ExtensionMessage, sender: MessageSender, extensionId
     return null;
   }
   if (
-    !['state', 'approve', 'recheck', 'resetAttempt', 'openSettings'].includes(message.op) ||
+    !['stack', 'state', 'approve', 'recheck', 'resetAttempt', 'openSettings'].includes(
+      message.op,
+    ) ||
     sender.frameId !== 0 ||
     !Number.isInteger(sender.tab?.id) ||
     !sender.documentId

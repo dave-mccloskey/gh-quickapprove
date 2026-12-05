@@ -6,6 +6,10 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
   const root = document.createElement('span');
   const button = document.createElement('button');
   const tooltip = document.createElement('span');
+  const stackGroup = document.createElement('span');
+  const stackLinks = {up: document.createElement('a'), down: document.createElement('a')};
+  let tooltipAnchor: HTMLElement = button;
+  let stackRequest = 0;
   let panel: HTMLDivElement | undefined;
   let scheduled = false;
   const clientId = crypto.randomUUID();
@@ -54,6 +58,7 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
             Boolean(prRoute()),
         });
       } else if (message.op === 'refreshState' && controller.phase !== 'approving') {
+        if (prRoute()) void refreshStack();
         void refresh('state', true, 'notification');
       }
     });
@@ -127,6 +132,7 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
     });
     document.addEventListener('visibilitychange', () => {
       recordDiagnostic('ui.visibility', {visible: !document.hidden});
+      if (!document.hidden && prRoute()) void refreshStack();
       if (!document.hidden && controller.phase !== 'approving')
         void refresh('state', false, 'visibility');
     });
@@ -173,6 +179,7 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
       statusChanged && !changed ? 'page-state' : 'route',
     );
     if (changed) {
+      if (next) void refreshStack();
       recordDiagnostic('ui.route', {
         reason: 'route',
         generation: controller.epoch,
@@ -231,8 +238,69 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
     });
     button.addEventListener('focus', () => showTooltip());
     button.addEventListener('blur', () => hideTooltip());
-    button.setAttribute('aria-describedby', tooltip.id);
-    root.append(button, tooltip);
+    stackGroup.className = 'qa-stack';
+    stackGroup.setAttribute('role', 'group');
+    stackGroup.setAttribute('aria-label', 'Stack navigation');
+    for (const direction of ['up', 'down'] as const) {
+      const link = stackLinks[direction];
+      link.tabIndex = 0;
+      link.setAttribute('role', 'link');
+      link.append(makeIcon(direction));
+      link.addEventListener('pointerenter', () => showTooltip(link));
+      link.addEventListener('focus', () => showTooltip(link));
+      link.addEventListener('pointerleave', () => {
+        if (!link.matches(':focus-visible')) hideTooltip();
+      });
+      link.addEventListener('blur', hideTooltip);
+      stackGroup.append(link);
+    }
+    root.append(button, stackGroup, tooltip);
+  }
+
+  async function refreshStack() {
+    const request = ++stackRequest;
+    const route = prRoute();
+    const user = pageUser();
+    const generation = controller.epoch;
+    updateStack('loading', 'Checking stack…');
+    let result: import('./model.js').ViewState;
+    try {
+      result = await send({op: 'stack', pageUser: user, generation});
+    } catch {
+      result = {kind: 'error', label: 'Stack unavailable'};
+    }
+    if (
+      request !== stackRequest ||
+      route !== prRoute() ||
+      user !== pageUser() ||
+      generation !== controller.epoch
+    )
+      return;
+    if (result.kind === 'stack') updateStack('ready', 'No stack for this PR', result.stack);
+    else updateStack('error', 'Stack unavailable');
+  }
+
+  function updateStack(
+    state: string,
+    fallback: string,
+    stack?: import('./model.js').StackNeighbors | null,
+  ) {
+    stackGroup.dataset.state = state;
+    stackGroup.setAttribute('aria-busy', String(state === 'loading'));
+    for (const direction of ['up', 'down'] as const) {
+      const link = stackLinks[direction];
+      const neighbor = stack?.[direction];
+      let label = fallback;
+      link.removeAttribute('href');
+      if (neighbor) {
+        link.href = prRoute().replace(/\d+$/, String(neighbor.number));
+        label = `${direction === 'up' ? 'Upstack' : 'Downstack'} to #${neighbor.number}${neighbor.merged ? ' (merged)' : ''}`;
+      } else if (stack) label = direction === 'up' ? 'At top of stack' : 'At bottom of stack';
+      link.dataset.merged = String(neighbor?.merged === true);
+      link.setAttribute('aria-disabled', String(!neighbor));
+      link.setAttribute('aria-label', label);
+      if (tooltipAnchor === link) tooltip.textContent = label;
+    }
   }
 
   function refresh(op: ControllerRead = 'state', force = false, reason = 'unknown') {
@@ -424,18 +492,25 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
     }
     const tooltipLabel =
       controller.view.shortcutEnabled === true && !disabled ? `${label} (Shift+L)` : label;
-    if (tooltip.textContent !== tooltipLabel) tooltip.textContent = tooltipLabel;
+    if (tooltipAnchor === button && tooltip.textContent !== tooltipLabel)
+      tooltip.textContent = tooltipLabel;
     if (tooltip.matches(':popover-open')) positionTooltip();
   }
 
-  function showTooltip() {
+  function showTooltip(anchor: HTMLElement = button) {
     if (!root.isConnected || panel?.isConnected) return;
+    tooltipAnchor.removeAttribute('aria-describedby');
+    tooltipAnchor = anchor;
+    anchor.setAttribute('aria-describedby', tooltip.id);
+    tooltip.textContent =
+      anchor.getAttribute('aria-label') +
+      (anchor === button && button.hasAttribute('aria-keyshortcuts') ? ' (Shift+L)' : '');
     if (!tooltip.matches(':popover-open')) tooltip.showPopover();
     positionTooltip();
   }
 
   function positionTooltip() {
-    const anchor = button.getBoundingClientRect();
+    const anchor = tooltipAnchor.getBoundingClientRect();
     const bounds = tooltip.getBoundingClientRect();
     tooltip.style.left = `${Math.max(8, Math.min(anchor.right - bounds.width, innerWidth - bounds.width - 8))}px`;
     tooltip.style.top = `${anchor.bottom + bounds.height + 16 <= innerHeight ? anchor.bottom + 8 : Math.max(8, anchor.top - bounds.height - 8)}px`;
@@ -443,6 +518,7 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
 
   function hideTooltip() {
     if (tooltip.matches(':popover-open')) tooltip.hidePopover();
+    tooltipAnchor.removeAttribute('aria-describedby');
   }
 
   function makeIcon(name: string) {
@@ -462,6 +538,8 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
     svg.setAttribute('stroke-linejoin', 'round');
     svg.setAttribute('aria-hidden', 'true');
     const paths: Record<string, string[]> = {
+      up: ['m4 10 4-4 4 4'],
+      down: ['m4 6 4 4 4-4'],
       available: ['M3 8l3 3 7-7'],
       approved: [
         'M8 16A8 8 0 1 1 8 0a8 8 0 0 1 0 16Zm3.78-9.72a.751.751 0 0 0-.018-1.042.751.751 0 0 0-1.042-.018L6.75 9.19 5.28 7.72a.751.751 0 0 0-1.042.018.751.751 0 0 0-.018 1.042l2 2a.75.75 0 0 0 1.06 0Z',

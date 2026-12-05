@@ -1,7 +1,7 @@
 .qa-root {
   position: relative;
   display: inline-flex;
-  flex: 0 0 32px;
+  flex: 0 0 auto;
   vertical-align: middle;
   align-items: center;
   height: 32px;
@@ -202,4 +202,51 @@
   border-color: transparent;
   background: transparent;
   box-shadow: none;
+}
+
+.qa-stack {
+  display: inline-flex;
+  margin-inline-start: 6px;
+}
+.qa-stack a {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  color: var(--fgColor-default, #f0f6fc);
+  background: var(--button-default-bgColor-rest, var(--bgColor-muted, #212830));
+  border: 1px solid var(--borderColor-default, #3d444d);
+  border-radius: 6px 0 0 6px;
+}
+.qa-stack a + a {
+  border-inline-start: 0;
+  border-radius: 0 6px 6px 0;
+}
+.qa-stack a[aria-disabled='true'] {
+  cursor: default;
+  color: var(--fgColor-disabled, #656c76);
+}
+.qa-stack a[data-merged='true'] {
+  color: var(--fgColor-done, #b392d0);
+}
+.qa-stack a[href]:hover {
+  background: var(--button-default-bgColor-hover, #30363d);
+}
+.qa-stack a:focus-visible {
+  outline: 2px solid var(--focus-outlineColor, #4493f8);
+  z-index: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .qa-stack[data-state='loading'] svg {
+    animation: qa-stack-pulse 1.2s ease-in-out infinite alternate;
+  }
+}
+@keyframes qa-stack-pulse {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
 }

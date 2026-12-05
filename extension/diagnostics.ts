@@ -457,6 +457,7 @@ const CHOICE_FIELDS: Record<string, string[]> = {
     'timing.js',
   ],
   op: [
+    'stack',
     'state',
     'approve',
     'recheck',
@@ -468,8 +469,9 @@ const CHOICE_FIELDS: Record<string, string[]> = {
     'getPreferences',
     'setPreferences',
   ],
-  endpoint: ['user', 'pull', 'reviews', 'approve', 'submitReview'],
+  endpoint: ['stack', 'user', 'pull', 'reviews', 'approve', 'submitReview'],
   state: [
+    'stack',
     'loading',
     'busy',
     'setup',
