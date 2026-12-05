@@ -38,6 +38,8 @@ export function createService({
           try {
             if (message.action !== undefined)
               await storage.set('pendingReviewAction', message.action);
+            if (message.stackEnabled !== undefined)
+              await storage.set('stackEnabled', message.stackEnabled);
             if (message.shortcutEnabled !== undefined)
               await storage.set('shortcutEnabled', message.shortcutEnabled);
           } finally {
@@ -50,11 +52,18 @@ export function createService({
           kind: 'preferences',
           label: 'Review preference saved',
           action: pendingReviewAction(await storage.get('pendingReviewAction')),
+          stackEnabled: (await storage.get('stackEnabled')) !== false,
           shortcutEnabled: (await storage.get('shortcutEnabled')) === true,
         };
       }
       return manageCredential(message);
     }
+    if (message.op === 'stackPreference')
+      return {
+        kind: 'preferences',
+        label: '',
+        stackEnabled: (await storage.get('stackEnabled')) !== false,
+      };
     if (message.op === 'stack') {
       const credential = await storage.get<Credential>('credential');
       if (
@@ -444,24 +453,33 @@ function authorize(message: ExtensionMessage, sender: MessageSender, extensionId
       message.op === 'setToken'
         ? ['op', 'token', 'traceId']
         : message.op === 'setPreferences'
-          ? ['op', 'action', 'shortcutEnabled', 'traceId']
+          ? ['op', 'action', 'shortcutEnabled', 'stackEnabled', 'traceId']
           : ['op', 'traceId'];
     if (
       Object.keys(message).some((key) => !allowed.includes(key)) ||
       (message.op === 'setToken' && typeof message.token !== 'string') ||
       (message.op === 'setPreferences' &&
-        ((message.action === undefined && message.shortcutEnabled === undefined) ||
+        ((message.action === undefined &&
+          message.shortcutEnabled === undefined &&
+          message.stackEnabled === undefined) ||
           (message.action !== undefined &&
             !['lock', 'changes', 'comment', 'approve'].includes(message.action)) ||
+          (message.stackEnabled !== undefined && typeof message.stackEnabled !== 'boolean') ||
           (message.shortcutEnabled !== undefined && typeof message.shortcutEnabled !== 'boolean')))
     )
       throw new Error('Malformed request');
     return null;
   }
   if (
-    !['stack', 'state', 'approve', 'recheck', 'resetAttempt', 'openSettings'].includes(
-      message.op,
-    ) ||
+    ![
+      'stackPreference',
+      'stack',
+      'state',
+      'approve',
+      'recheck',
+      'resetAttempt',
+      'openSettings',
+    ].includes(message.op) ||
     sender.frameId !== 0 ||
     !Number.isInteger(sender.tab?.id) ||
     !sender.documentId

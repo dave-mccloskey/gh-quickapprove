@@ -43,6 +43,7 @@ export interface StackNeighbors {
 
 export interface ViewState {
   stack?: StackNeighbors | null;
+  stackEnabled?: boolean;
   shortcutEnabled?: boolean;
   kind: string;
   label: string;
@@ -71,6 +72,7 @@ export interface Attempt {
 }
 
 export interface ExtensionMessage {
+  stackEnabled?: boolean;
   shortcutEnabled?: boolean;
   op: string;
   pageUser?: string;

@@ -1518,17 +1518,19 @@ test('pending review settings and colored header actions fit dark desktop and li
     await page.screenshot({path: `test-results/pending-${action}-header.png`});
   }
   await settings
-    .locator('.review-preferences')
+    .locator('section[aria-labelledby="review-preference-heading"]')
     .screenshot({path: 'test-results/pending-settings-dark.png'});
   await settings.emulateMedia({colorScheme: 'light'});
   await settings.setViewportSize({width: 390, height: 844});
-  await settings.locator('.review-preferences').scrollIntoViewIfNeeded();
+  await settings
+    .locator('section[aria-labelledby="review-preference-heading"]')
+    .scrollIntoViewIfNeeded();
   await expect(settings.getByRole('radio', {name: /^Approve/})).toBeInViewport();
   expect(await settings.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
     true,
   );
   await settings
-    .locator('.review-preferences')
+    .locator('section[aria-labelledby="review-preference-heading"]')
     .screenshot({path: 'test-results/pending-settings-mobile-light.png'});
   expect(server.posts).toHaveLength(0);
 });
@@ -1877,4 +1879,27 @@ test('stack navigation loads independently and opens the merged neighbor', async
   server.stackEntry = null;
   await up.click();
   await expect(page.getByRole('link', {name: 'No stack for this PR'})).toHaveCount(2);
+});
+
+test('stack visibility defaults on, persists, and updates an open PR', async () => {
+  const settings = await connect();
+  const show = settings.getByRole('radio', {name: /^Show stack buttons/});
+  const hide = settings.getByRole('radio', {name: /^Hide stack buttons/});
+  const page = await prPage();
+  const stack = page.getByRole('group', {name: 'Stack navigation'});
+  await expect(show).toBeChecked();
+  await expect(stack).toBeVisible();
+  await settings
+    .locator('section[aria-labelledby="stack-heading"]')
+    .screenshot({path: 'test-results/stack-preference.png'});
+  await hide.check();
+  await expect(stack).toBeHidden();
+  await settings.reload();
+  await expect(hide).toBeEnabled();
+  await expect(hide).toBeChecked();
+  await page.reload();
+  await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeVisible();
+  await expect(stack).toBeHidden();
+  await show.check();
+  await expect(stack).toBeVisible();
 });

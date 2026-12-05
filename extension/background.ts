@@ -188,7 +188,7 @@ async function tracedStorage<T>(
   const area =
     key === 'credential'
       ? 'credential'
-      : ['pendingReviewAction', 'shortcutEnabled'].includes(key)
+      : ['pendingReviewAction', 'shortcutEnabled', 'stackEnabled'].includes(key)
         ? 'preferences'
         : 'attempt';
   diagnostics.record('storage.begin', {spanId, area, operation});

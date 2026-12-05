@@ -32,6 +32,32 @@ const reviewPreferences = requiredElement('review-preferences', HTMLFieldSetElem
 const reviewPreferenceStatus = requiredElement('review-preference-status', HTMLElement);
 const shortcutToggle = requiredElement('shortcut-enabled', HTMLInputElement);
 const shortcutStatus = requiredElement('shortcut-status', HTMLElement);
+const stackPreferences = requiredElement('stack-preferences', HTMLFieldSetElement);
+function selectStackChoice(enabled: boolean) {
+  for (const choice of stackPreferences.querySelectorAll<HTMLInputElement>('input'))
+    choice.checked = choice.value === (enabled ? 'show' : 'hide');
+}
+const stackStatus = requiredElement('stack-status', HTMLElement);
+stackPreferences.addEventListener('change', async (event) => {
+  const choice = event.target;
+  if (!(choice instanceof HTMLInputElement)) return;
+  const restoreFocus = document.activeElement === choice;
+  stackPreferences.disabled = true;
+  stackStatus.textContent = 'Saving preference…';
+  try {
+    const result = await send({op: 'setPreferences', stackEnabled: choice.value === 'show'});
+    if (result.kind !== 'preferences') throw new Error('Preference request failed');
+    selectStackChoice(result.stackEnabled !== false);
+    stackStatus.textContent = 'Preference saved.';
+  } catch {
+    stackStatus.textContent =
+      'Could not confirm the preference was saved. Reload settings to check it.';
+  } finally {
+    stackPreferences.disabled = false;
+    if (restoreFocus && document.activeElement === document.body)
+      choice.focus({preventScroll: true});
+  }
+});
 shortcutToggle.addEventListener('change', () => {
   void saveShortcutPreference();
 });
@@ -52,6 +78,9 @@ async function manageReviewPreference(value?: string) {
     );
     if (result.kind !== 'preferences') throw new Error('Preference request failed');
     if (value === undefined) {
+      selectStackChoice(result.stackEnabled !== false);
+      stackPreferences.disabled = false;
+      stackStatus.textContent = 'Changes save automatically.';
       shortcutToggle.checked = result.shortcutEnabled === true;
       shortcutStatus.textContent = shortcutToggle.checked
         ? 'Shortcut enabled.'
@@ -65,6 +94,9 @@ async function manageReviewPreference(value?: string) {
       ? 'Preference saved.'
       : 'Changes save automatically.';
   } catch {
+    if (value === undefined)
+      stackStatus.textContent =
+        'Could not load the stack preference. Reload settings to try again.';
     if (value === undefined)
       shortcutStatus.textContent =
         'Could not load the shortcut preference. Reload settings to try again.';

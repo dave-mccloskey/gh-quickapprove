@@ -113,6 +113,40 @@
           Loading review preference…
         </p>
       </section>
+      <section class="card review-preferences" aria-labelledby="stack-heading">
+        <h2 id="stack-heading">Stack navigation</h2>
+        <fieldset id="stack-preferences" disabled>
+          <legend>Beside the Approve button</legend>
+          <div class="review-choices">
+            <label class="review-choice">
+              <input type="radio" name="stack-navigation" value="show" checked />
+              <span class="review-copy"
+                ><span class="review-name"
+                  >Show stack buttons <span class="default-badge">Default</span></span
+                ><span class="review-description">Move up or down a pull request stack.</span></span
+              >
+              <span class="stack-preview" aria-hidden="true">
+                <span class="review-icon"
+                  ><svg viewBox="0 0 16 16"><path d="m4 10 4-4 4 4" /></svg
+                ></span>
+                <span class="review-icon"
+                  ><svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" /></svg
+                ></span>
+              </span>
+            </label>
+            <label class="review-choice">
+              <input type="radio" name="stack-navigation" value="hide" />
+              <span class="review-copy"
+                ><span class="review-name">Hide stack buttons</span
+                ><span class="review-description"
+                  >Keep only the review action in the toolbar.</span
+                ></span
+              >
+            </label>
+          </div>
+        </fieldset>
+        <p id="stack-status" role="status" aria-live="polite">Loading stack preference…</p>
+      </section>
       <section class="card shortcut-preferences" aria-labelledby="shortcut-heading">
         <h2 id="shortcut-heading">Keyboard shortcut</h2>
         <label class="shortcut-toggle"

@@ -329,6 +329,21 @@ footer {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.stack-preview {
+  display: inline-flex;
+  flex: none;
+}
+.stack-preview .review-icon {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  border-radius: 6px 0 0 6px;
+  color: var(--text);
+}
+.stack-preview .review-icon + .review-icon {
+  border-inline-start: 0;
+  border-radius: 0 6px 6px 0;
+}
 .review-icon[data-action='changes'] {
   color: var(--red);
 }
@@ -348,7 +363,7 @@ footer {
   color: var(--muted);
   margin: 14px 0 0;
 }
-#review-preferences:disabled .review-choice {
+.review-preferences fieldset:disabled .review-choice {
   cursor: wait;
   opacity: 0.7;
 }
@@ -381,6 +396,7 @@ footer {
   border-radius: 4px;
   background: var(--background);
 }
+#stack-status,
 #shortcut-status {
   font-size: 12px;
   color: var(--muted);

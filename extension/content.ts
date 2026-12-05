@@ -57,9 +57,9 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
             (!message.sha || controller.view.sha === message.sha) &&
             Boolean(prRoute()),
         });
-      } else if (message.op === 'refreshState' && controller.phase !== 'approving') {
+      } else if (message.op === 'refreshState') {
         if (prRoute()) void refreshStack();
-        void refresh('state', true, 'notification');
+        if (controller.phase !== 'approving') void refresh('state', true, 'notification');
       }
     });
     new MutationObserver((records) => {
@@ -238,6 +238,7 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
     });
     button.addEventListener('focus', () => showTooltip());
     button.addEventListener('blur', () => hideTooltip());
+    stackGroup.hidden = true;
     stackGroup.className = 'qa-stack';
     stackGroup.setAttribute('role', 'group');
     stackGroup.setAttribute('aria-label', 'Stack navigation');
@@ -262,20 +263,28 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
     const route = prRoute();
     const user = pageUser();
     const generation = controller.epoch;
+    const current = () =>
+      request === stackRequest &&
+      route === prRoute() &&
+      user === pageUser() &&
+      generation === controller.epoch;
     updateStack('loading', 'Checking stack…');
+    const message = {pageUser: user, generation};
     let result: import('./model.js').ViewState;
     try {
-      result = await send({op: 'stack', pageUser: user, generation});
+      const preference = await send({op: 'stackPreference', ...message});
+      if (!current()) return;
+      if (preference.kind !== 'preferences') throw new Error('Stack preference unavailable');
+      stackGroup.hidden = preference.stackEnabled === false;
+      if (stackGroup.hidden) {
+        if (stackGroup.contains(tooltipAnchor)) hideTooltip();
+        return;
+      }
+      result = await send({op: 'stack', ...message});
     } catch {
       result = {kind: 'error', label: 'Stack unavailable'};
     }
-    if (
-      request !== stackRequest ||
-      route !== prRoute() ||
-      user !== pageUser() ||
-      generation !== controller.epoch
-    )
-      return;
+    if (!current()) return;
     if (result.kind === 'stack') updateStack('ready', 'No stack for this PR', result.stack);
     else updateStack('error', 'Stack unavailable');
   }

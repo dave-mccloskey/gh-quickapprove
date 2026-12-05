@@ -457,6 +457,7 @@ const CHOICE_FIELDS: Record<string, string[]> = {
     'timing.js',
   ],
   op: [
+    'stackPreference',
     'stack',
     'state',
     'approve',
