@@ -1,9 +1,9 @@
 {
-  "singlePurpose": "Submit GitHub pull request approvals from a compact button in the PR header.",
+  "singlePurpose": "Review GitHub pull requests from the PR header, including approving changes and moving between PRs in a stack.",
   "permissionJustifications": {
-    "storage": "Stores the user-supplied GitHub token, validated account identity, and approval attempt records locally in this Chrome profile. Attempt records prevent duplicate approvals when a request's result is uncertain. Also stores bounded local diagnostic history and the private key for pseudonymous context IDs; reports are exported only at the user's request.",
-    "https://github.com/*": "Reads the signed-in GitHub username and current pull request identity and inserts the approval control in the new PR header. GitHub's client-side navigation requires the script to load before navigation to a PR. It does not scan unrelated websites or collect general browsing history.",
-    "https://api.github.com/*": "Validates the user's token, reads the current PR and the user's own reviews, and submits an approval after the user clicks Quick approve. All requests use HTTPS and go directly to GitHub."
+    "storage": "Stores the user-supplied GitHub token, validated account identity, review and navigation preferences, and approval attempt records locally in this Chrome profile. Attempt records prevent duplicate approvals when a request's result is uncertain. Also stores bounded local diagnostic history and the private key for pseudonymous context IDs; reports are exported only at the user's request.",
+    "https://github.com/*": "Reads the signed-in GitHub username and current pull request identity and displays the review button and optional stack navigation controls in the new PR header. GitHub's client-side navigation requires the script to load before navigation to a PR. It does not scan unrelated websites or collect general browsing history.",
+    "https://api.github.com/*": "Validates the token and reads the current PR and the signed-in user's reviews. When stack navigation is enabled, it looks up the current PR's stack and uses PR numbers and merge status to display links to neighboring PRs. When the user activates the review button, it submits the selected review action directly to GitHub over HTTPS."
   },
   "usesRemoteCode": false,
   "remoteCodeJustification": "All executable code is bundled in the extension. It does not load or execute remote scripts or WebAssembly.",
@@ -40,7 +40,7 @@
     },
     "Website content": {
       "handled": true,
-      "details": "The current GitHub PR identity is read from the page. GraphQL requests select PR IDs, state, merged status, head commit ID, author ID, and the user's own review IDs, state, and author ID, including private repositories the user authorizes. Approval responses contain only the submitted review's ID and state."
+      "details": "The current GitHub PR identity is read from the page. GraphQL requests select PR IDs, state, merged status, head commit ID, author ID, and the user's own review IDs, state, and author ID, including private repositories the user authorizes. Approval responses contain only the submitted review's ID and state. With stack navigation enabled, GitHub's REST API returns stack metadata. The extension uses the ordered PR numbers and merge timestamps to display neighboring PRs."
     }
   },
   "certifications": {

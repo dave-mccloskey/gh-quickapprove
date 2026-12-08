@@ -64,7 +64,10 @@ async function launchContext({viewport = {width: 1440, height: 900}, deviceScale
   });
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
   extensionId = new URL(worker.url()).host;
-  const fixture = await readFile('tests/fixtures/pr.html', 'utf8');
+  const fixture = await readFile(
+    server.storeReview ? 'tests/fixtures/store-review.html' : 'tests/fixtures/pr.html',
+    'utf8',
+  );
   await context.route('https://github.com/**', (route) => {
     let body = fixture;
     if (server.showNativeReviewState) {
@@ -802,28 +805,51 @@ test('captures ready-to-upload store screenshots with generic accounts and repos
   await settings.emulateMedia({colorScheme: 'dark'});
   await expect(settings.getByText('Not connected', {exact: true})).toBeVisible();
   await expect(settings.getByLabel('GitHub token')).toHaveValue('');
-  await settings.screenshot({path: 'test-results/store-03-settings.png'});
+  await settings.setViewportSize({width: 1280, height: 1800});
+  await settings.evaluate(() => {
+    document.documentElement.style.zoom = '0.88';
+  });
+  await expect(settings.getByRole('radio', {name: /Show stack buttons/})).toBeChecked();
+  const reviewCard = await settings
+    .locator('section[aria-labelledby="review-preference-heading"]')
+    .boundingBox();
+  await settings.screenshot({
+    path: 'test-results/store-03-settings.png',
+    clip: {x: 0, y: Math.floor(reviewCard.y) - 20, width: 1280, height: 800},
+  });
 
   await context.close();
+  server.storeReview = true;
+  server.stackEntry = {
+    stack: {
+      entries: {
+        nodes: [22, 23, 24].map((number) => ({pullRequest: {number, merged: number === 22}})),
+      },
+    },
+  };
   await launchContext({viewport: {width: 1024, height: 640}, deviceScaleFactor: 1.25});
   await connect();
   const page = await prPage();
   const control = page.getByRole('button', {name: 'Quick approve', exact: true});
   await expect(control).toBeVisible();
+  await expect(page.getByRole('link', {name: 'Downstack to #22 (merged)'})).toBeVisible();
   await control.hover();
   await expect(page.getByText('Quick approve', {exact: true})).toBeVisible();
-  await page.screenshot({path: 'test-results/store-01-quick-approve.png'});
+  // Browser screenshots omit the system pointer. Position its fingertip on the hovered check.
+  const hand =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="24" viewBox="0 0 20 24"><path fill="white" stroke="#171717" stroke-width="1.2" stroke-linejoin="round" d="M5.5 12V3a1.7 1.7 0 0 1 3.4 0v6.1-1.5a1.6 1.6 0 0 1 3.2 0v1.9-1a1.5 1.5 0 0 1 3 0v1.9-.6a1.5 1.5 0 0 1 3 0v5.5c0 2.6-1.8 4.6-1.8 6.3H7.1c0-1.6-1.1-2.8-2.1-4.2l-3.7-5.2c-1.2-1.9.8-3.5 2.2-2.1z"/></svg>';
+  await page.screenshot({
+    path: 'test-results/store-01-quick-approve.png',
+    style: `.qa-button:hover {position:relative} .qa-button:hover::after {
+      content:""; position:absolute; left:39%; top:52%; width:20px; height:24px;
+      z-index:1; pointer-events:none; background:url("data:image/svg+xml,${encodeURIComponent(hand)}") center/contain no-repeat;
+    }`,
+  });
 
   await control.click();
   const approved = page.getByRole('button', {name: 'You approved this PR', exact: true});
   await expect(approved).toHaveAttribute('aria-disabled', 'true');
-  await page.locator('p.card').evaluate((card) => {
-    card.replaceChildren(
-      'You approved these changes',
-      document.createElement('br'),
-      'Your approval is recorded on this pull request.',
-    );
-  });
+  await expect(page.getByRole('link', {name: 'Upstack to #24'})).toBeVisible();
   await approved.hover();
   await expect(page.getByText('You approved this PR', {exact: true})).toBeVisible();
   await page.screenshot({path: 'test-results/store-02-approved.png'});

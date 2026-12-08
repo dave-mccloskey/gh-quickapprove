@@ -1,4 +1,6 @@
-GitHub Quick Approve requires a GitHub account and a personal access token. It supports github.com's new pull request interface.
+Sign in to github.com with your own test account. Open extension settings from its toolbar icon. Use the token link, select a disposable repository, grant Pull requests: Read and write, and save the token. Open another user's PR in that repo. Click the amber check beside Submit review. A real approval appears on GitHub and the check turns green. On a stacked PR, the arrows open neighboring PRs. Settings also lets you choose a pending review action or enable Shift+L.
+
+Detailed checks
 
 1. Install the extension and open its settings from the toolbar icon.
 2. Use the token creation link. For a test repository you control, grant Pull requests: Read and write permission. Complete any organization approval or SSO requirement. Paste the token into settings and save. The connected account must match the account signed in on github.com.
@@ -7,6 +9,8 @@ GitHub Quick Approve requires a GitHub account and a personal access token. It s
 5. Navigate among Overview, Commits, Checks, and Files changed. The control remains in the PR header.
 6. Open your own PR to see the unavailable state. Open merged and closed PRs to see the purple and red states. Remove the token in settings to see the setup state.
 
-The extension does not merge PRs or bypass review permissions. A pending draft review must be completed through GitHub. If a request's result is uncertain, the extension blocks another approval until the user checks the review history and explicitly clears the block.
+7. Open a PR in a GitHub stack. Hover an available arrow to see the neighboring PR number, then click to open it. A purple arrow leads to a merged PR. On a standalone PR both arrows are disabled. Select Hide stack buttons in settings and verify the arrows disappear from the open tab.
+8. Start a pending review on a fresh disposable PR and add a comment to the review. With Keep locked selected, the header button is locked. Select Comment under Pending review, then activate the header button. Verify that GitHub publishes the pending comment as a review. Request changes and Approve submit their corresponding review actions.
+9. On another eligible PR, enable Shift+L in settings. With focus outside a text field, press Shift+L once. Verify that it performs the same action as the header button. The shortcut is off by default.
 
 No shared credentials are required: use accounts and a test repository controlled by the reviewer. Approvals are real GitHub reviews; use a disposable PR for testing. No working credentials are included in this package.
