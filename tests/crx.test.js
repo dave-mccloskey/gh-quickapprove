@@ -16,6 +16,8 @@ test('CRX verification checks the pinned key, signature and exact release ZIP', 
   const zip = Buffer.from(zipSync({'manifest.json': Buffer.from('{}')}));
   const signed = signCrx(zip, privateKey, publicKey);
   verifyCrx(signed, zip, publicKey);
+  const keychainExport = Buffer.from(privateKey).toString('hex') + '\n';
+  assert.deepEqual(signCrx(zip, keychainExport, publicKey), signed);
   assert.throws(() => verifyCrx(signed, zip, keys().publicKey), /expected signing key/);
   const tampered = Buffer.from(signed);
   tampered[tampered.length - 1] ^= 1;

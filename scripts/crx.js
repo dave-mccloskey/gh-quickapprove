@@ -6,7 +6,11 @@ import schema from 'crx3-utils/crx3_pb.js';
 import Pbf from 'pbf';
 
 export function signCrx(zip, privatePem, publicPem) {
-  const privateKey = createPrivateKey(privatePem);
+  // macOS security(1) hex-encodes multiline Keychain values on export.
+  const text = privatePem.toString().trim();
+  const privateKey = createPrivateKey(
+    /^(?:[a-f0-9]{2})+$/i.test(text) ? Buffer.from(text, 'hex') : text,
+  );
   if (
     privateKey.asymmetricKeyType !== 'rsa' ||
     privateKey.asymmetricKeyDetails.modulusLength < 2048
