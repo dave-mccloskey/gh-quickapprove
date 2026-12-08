@@ -16,6 +16,8 @@ test('release CLI creates a draft with assets before finalizing and reserves a t
   assert.ok(create > 0 && publish > create);
   assert.ok(calls[create].args.includes('--draft'));
   assert.ok(calls[create].args.includes('dist/release/SHA256SUMS'));
+  assert.ok(calls[create].args.some((arg) => arg.endsWith('.crx')));
+  assert.ok(calls.slice(0, create).some((call) => call.args.includes('scripts/sign-release.js')));
 });
 
 test('finalized release reruns preserve assets and partial drafts stop without writes', async () => {
@@ -106,6 +108,7 @@ if (command === 'node' && args[0] === 'scripts/release-bundle.js') {
         env: {
           ...process.env,
           PATH: `${bin}:${process.env.PATH}`,
+          CRX_SIGNING_PRIVATE_KEY: 'fixture',
           GITHUB_REF: 'refs/heads/main',
           GITHUB_RUN_ID: '42',
           GITHUB_SHA: 'a'.repeat(40),

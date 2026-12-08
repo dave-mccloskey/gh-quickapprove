@@ -18,9 +18,11 @@
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.65.0",
     "@types/chrome": "^0.3.7",
+    "crx3-utils": "0.0.3",
     "eslint": "^10.14.0",
     "fflate": "^0.8.3",
     "globals": "^17.14.0",
+    "pbf": "3.3.0",
     "prettier": "^3.9.10",
     "typescript": ">=5.9 <6.1",
     "typescript-eslint": "^8.72.2"

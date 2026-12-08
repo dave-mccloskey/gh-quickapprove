@@ -13,6 +13,7 @@ concurrency:
 jobs:
   release:
     if: github.ref == 'refs/heads/main'
+    environment: crx-signing
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -31,4 +32,5 @@ jobs:
       - name: Package and create release
         run: node scripts/release.js
         env:
+          CRX_SIGNING_PRIVATE_KEY: ${{ secrets.CRX_SIGNING_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}
