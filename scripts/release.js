@@ -9,6 +9,8 @@ if (
 ) {
   throw new Error('Release creation requires a GitHub Actions run on main.');
 }
+const privateKey = process.env.CRX_SIGNING_PRIVATE_KEY;
+delete process.env.CRX_SIGNING_PRIVATE_KEY;
 const sha = process.env.GITHUB_SHA;
 const runId = process.env.GITHUB_RUN_ID;
 const tags = run('git', [
@@ -55,6 +57,8 @@ const later = tags.find(
     tag !== name && /^\d{4}\.\d{2}\.\d{2}\.\d+$/.test(tag) && compareRelease(tag, name) > 0,
 );
 if (later) throw new Error('A later release tag exists. Start a new release run.');
+if (!privateKey)
+  throw new Error('Configure the crx-signing environment before creating a release.');
 if (!reserved) {
   run('git', [
     '-c',
@@ -73,6 +77,7 @@ if (!reserved) {
 run('node', ['scripts/build.js']);
 run('node', ['scripts/package.js']);
 run('node', ['scripts/release-bundle.js']);
+run('node', ['scripts/sign-release.js'], {...process.env, CRX_SIGNING_PRIVATE_KEY: privateKey});
 const previous = releases
   .filter((release) => !release.draft && !release.prerelease)
   .map((release) => release.tag_name)
@@ -84,7 +89,7 @@ const previous = releases
   )
   .sort((a, b) => compareRelease(b, a))[0];
 const changes = run('git', ['log', '--format=- %s', previous ? `${previous}..${sha}` : sha]).trim();
-const notes = `Chrome version: ${chromeVersion(name)}\nSource commit: ${sha}\n\n${changes || 'No source changes since the preceding release.'}\n\nUpload gh-quickapprove-${name}.zip to Chrome Web Store. The separate store-materials ZIP contains listing copy, generic screenshots, privacy text, and submission instructions. SHA256SUMS covers both ZIPs.\n\nKnown limitations: supports github.com’s new PR interface only; requires a user-supplied GitHub token; Quick approve submits immediately. Initial store setup and listing/privacy fields require the developer dashboard.\n\nThis GitHub release has not been submitted to Chrome Web Store. Use the separate Submit to Chrome Web Store workflow.\n`;
+const notes = `Chrome version: ${chromeVersion(name)}\nSource commit: ${sha}\n\n${changes || 'No source changes since the preceding release.'}\n\nSigned upload package: gh-quickapprove-${name}.crx. The ZIP contains the identical extension payload. The separate store-materials ZIP contains listing copy, generic screenshots, privacy text, and submission instructions. SHA256SUMS covers both ZIPs and the signed CRX.\n\nKnown limitations: supports github.com’s new PR interface only; requires a user-supplied GitHub token; Quick approve submits immediately. Initial store setup and listing/privacy fields require the developer dashboard.\n\nThis GitHub release has not been submitted to Chrome Web Store. Use the separate Submit to Chrome Web Store workflow.\n`;
 await writeFile('dist/release/RELEASE-NOTES.md', notes);
 run('gh', [
   'release',
@@ -97,6 +102,7 @@ run('gh', [
   '--notes-file',
   'dist/release/RELEASE-NOTES.md',
   `dist/release/gh-quickapprove-${name}.zip`,
+  `dist/release/gh-quickapprove-${name}.crx`,
   `dist/release/store-materials-${name}.zip`,
   'dist/release/SHA256SUMS',
   'dist/release/release-info.json',
@@ -109,8 +115,8 @@ await appendFile(
 );
 console.log(await readFile('dist/release/release-info.json', 'utf8'));
 
-function run(command, args) {
-  return execFileSync(command, args, {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']});
+function run(command, args, env = process.env) {
+  return execFileSync(command, args, {env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']});
 }
 
 function compareRelease(left, right) {
