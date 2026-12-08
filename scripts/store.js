@@ -1,7 +1,6 @@
-import {appendFile, readFile} from 'node:fs/promises';
+import {appendFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
-import {verifyPackage} from './verify-release.js';
-import {chromeVersion} from './release-version.js';
+import {readSignedPackage} from './verify-release.js';
 
 export async function submitPackage({
   publisher,
@@ -47,7 +46,11 @@ export async function submitPackage({
     {
       method: 'POST',
       body: bytes,
-      headers: {'Content-Type': 'application/zip'},
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-Goog-Upload-Protocol': 'raw',
+        'X-Goog-Upload-File-Name': `gh-quickapprove-${version}.crx`,
+      },
     },
   );
   if (upload.crxVersion && upload.crxVersion !== version)
@@ -143,13 +146,7 @@ function safeState(state) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const release = process.env.RELEASE_NAME;
-  chromeVersion(release);
-  const bytes = await readFile(`dist/submission/gh-quickapprove-${release}.zip`);
-  const version = verifyPackage(
-    bytes,
-    await readFile('dist/submission/SHA256SUMS', 'utf8'),
-    release,
-  );
+  const {bytes, version} = await readSignedPackage(release);
   const result = await submitPackage({
     publisher: process.env.CWS_PUBLISHER_ID,
     item: process.env.CWS_EXTENSION_ID,

@@ -37,6 +37,11 @@ test('upload-only waits for async completion and never submits for review', asyn
   assert.equal(result.uploadState, 'SUCCEEDED');
   assert.equal(fake.calls.filter((call) => call.method === 'POST').length, 1);
   assert.ok(fake.calls[1].url.startsWith('https://chromewebstore.googleapis.com/upload/v2/'));
+  assert.equal(fake.calls[1].headers['X-Goog-Upload-Protocol'], 'raw');
+  assert.equal(
+    fake.calls[1].headers['X-Goog-Upload-File-Name'],
+    `gh-quickapprove-${settings.version}.crx`,
+  );
   assert.equal(fake.calls[1].body, settings.bytes);
 });
 
