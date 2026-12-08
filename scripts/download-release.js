@@ -24,6 +24,8 @@ execFileSync(
     '--pattern',
     `gh-quickapprove-${release}.zip`,
     '--pattern',
+    `gh-quickapprove-${release}.crx`,
+    '--pattern',
     'SHA256SUMS',
   ],
   {stdio: 'inherit'},

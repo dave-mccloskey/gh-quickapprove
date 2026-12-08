@@ -51,7 +51,7 @@ jobs:
         run: node scripts/download-release.js
         env:
           GH_TOKEN: ${{ github.token }}
-      - name: Verify release before authentication
+      - name: Verify CRX signature and release ZIP before authentication
         run: node scripts/verify-release.js
       - name: Authenticate to Google with short-lived credentials
         id: auth
@@ -62,7 +62,7 @@ jobs:
           token_format: access_token
           access_token_scopes: https://www.googleapis.com/auth/chromewebstore
           create_credentials_file: false
-      - name: Upload or submit the verified package
+      - name: Upload or submit the signed CRX
         run: node scripts/store.js
         env:
           CWS_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
