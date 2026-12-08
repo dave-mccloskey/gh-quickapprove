@@ -207,6 +207,34 @@ async function prPage() {
   return page;
 }
 
+test('a changed PR head can refresh approval status without reloading the page', async () => {
+  await connect();
+  const page = await prPage();
+  const approve = page.getByRole('button', {name: 'Quick approve', exact: true});
+  await expect(approve).toBeVisible();
+  await page.evaluate(() => {
+    window.originalPrDocument = true;
+  });
+
+  const latestHead = 'b'.repeat(40);
+  server.pr.headRefOid = latestHead;
+  await approve.click();
+
+  const panel = page.getByRole('alert').filter({hasText: 'New commits arrived'});
+  await expect(panel).toBeVisible();
+  expect(server.posts).toHaveLength(0);
+  await panel.getByRole('button', {name: 'Refresh approval status', exact: true}).click();
+  await expect(panel).toHaveCount(0);
+  await expect(approve).toBeVisible();
+  expect(await page.evaluate(() => window.originalPrDocument)).toBe(true);
+  expect(server.posts).toHaveLength(0);
+
+  await approve.click();
+  await expect(page.getByRole('button', {name: 'You approved this PR'})).toBeVisible();
+  expect(server.posts).toHaveLength(1);
+  expect(server.posts[0].commitOid).toBe(latestHead);
+});
+
 test('missing token opens packaged setup without submitting', async () => {
   const page = await prPage();
   const button = page.getByRole('button', {name: 'Set up Quick Approve', exact: true});

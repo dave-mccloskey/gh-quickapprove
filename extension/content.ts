@@ -616,13 +616,16 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
         if (panel === activePanel && controller.epoch === panelGeneration) closePanel();
       });
     } else {
-      panelAction('Retry', async () => {
+      const headChanged = controller.view.kind === 'changed';
+      panelAction(headChanged ? 'Refresh approval status' : 'Retry', async () => {
         closePanel();
         await refresh();
       });
-      panelAction('Settings', async () => {
-        await send({op: 'openSettings', generation: controller.epoch, pageUser: pageUser()});
-      });
+      if (!headChanged) {
+        panelAction('Settings', async () => {
+          await send({op: 'openSettings', generation: controller.epoch, pageUser: pageUser()});
+        });
+      }
     }
     panelAction('Dismiss', async () => closePanel());
     document.body.append(panel);
