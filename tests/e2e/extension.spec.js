@@ -615,9 +615,12 @@ test('valid setup refreshes existing PR and invalid candidate preserves saved cr
   await expect(page.getByRole('button', {name: 'Set up Quick Approve', exact: true})).toBeVisible();
   const settings = await connect();
   await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeVisible();
-  await settings.getByLabel('GitHub token').fill('bad');
-  await settings.getByRole('button', {name: 'Save token', exact: true}).click();
-  await expect(settings.getByRole('alert')).toBeVisible();
+  await expect(settings.getByLabel('GitHub token')).toBeHidden();
+  await expect(settings.getByRole('heading', {name: 'Create a token'})).toBeHidden();
+  const rejected = await settings.evaluate(() =>
+    chrome.runtime.sendMessage({op: 'setToken', token: 'bad', traceId: crypto.randomUUID()}),
+  );
+  expect(rejected.kind).not.toBe('connected');
   await page.reload();
   await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeVisible();
   expect(server.posts).toHaveLength(0);
@@ -627,8 +630,14 @@ test('token removal refreshes PR into setup', async () => {
   const settings = await connect();
   const page = await prPage();
   await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeVisible();
+  await expect(settings.getByRole('heading', {name: 'GitHub account'})).toBeVisible();
+  await expect(settings.getByRole('button', {name: 'Return to your PR'})).toHaveCount(0);
   await settings.getByRole('button', {name: 'Remove token', exact: true}).click();
   await expect(page.getByRole('button', {name: 'Set up Quick Approve', exact: true})).toBeVisible();
+  await expect(settings.getByRole('heading', {name: 'Connect GitHub'})).toBeVisible();
+  await expect(settings.getByRole('heading', {name: 'Create a token'})).toBeVisible();
+  await expect(settings.getByLabel('GitHub token')).toBeVisible();
+  await expect(settings.getByRole('button', {name: 'Remove token', exact: true})).toBeHidden();
 });
 
 test('approval in one tab updates the other tab without a focus change', async () => {
@@ -651,6 +660,9 @@ test('expired token uses recovery while insufficient permission preserves the co
     page.getByRole('button', {name: 'GitHub token expired or invalid. Update token', exact: true}),
   ).toBeVisible();
   server.invalid = false;
+  await settings.reload();
+  await expect(settings.getByText('Update token', {exact: true})).toBeVisible();
+  await expect(settings.getByRole('heading', {name: 'Create a token'})).toBeVisible();
   await settings.getByLabel('GitHub token').fill('replacement-token');
   await settings.getByRole('button', {name: 'Save token', exact: true}).click();
   await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeVisible();
@@ -795,7 +807,7 @@ test('captures generic dark, light and narrow UI screenshots', async () => {
   await page.screenshot({path: 'test-results/pr-narrow.png'});
   await settings.emulateMedia({colorScheme: 'light'});
   await settings.setViewportSize({width: 390, height: 844});
-  await expect(settings.getByRole('button', {name: 'Save token', exact: true})).toBeInViewport();
+  await expect(settings.getByRole('button', {name: 'Remove token', exact: true})).toBeInViewport();
   await settings.screenshot({path: 'test-results/options-mobile-light.png', fullPage: true});
 });
 
@@ -1227,7 +1239,12 @@ test('notification failures cannot leave a removed token displayed as connected'
     };
   });
   await settings.getByRole('button', {name: 'Remove token', exact: true}).click();
-  await expect(settings.getByText('Add a token to get started.', {exact: true})).toBeVisible();
+  await expect(
+    settings.getByText(
+      'Add a personal access token to approve pull requests as your GitHub account.',
+      {exact: true},
+    ),
+  ).toBeVisible();
   await expect(settings.getByRole('alert')).toBeHidden();
 });
 
@@ -1317,9 +1334,9 @@ for (const action of ['leaving the PR', 'dismissing the panel']) {
   });
 }
 
-for (const candidate of ['valid', 'invalid']) {
-  test(`late initial settings status respects a ${candidate} token save`, async () => {
-    if (candidate === 'invalid') await connect();
+for (const candidate of ['setup', 'connected']) {
+  test(`settings shows no ${candidate} controls until the initial status arrives`, async () => {
+    if (candidate === 'connected') await connect();
     const settings = await context.newPage();
     await settings.addInitScript(() => {
       const send = chrome.runtime.sendMessage.bind(chrome.runtime);
@@ -1339,64 +1356,32 @@ for (const candidate of ['valid', 'invalid']) {
     await expect
       .poll(() => settings.evaluate(() => typeof window.releaseInitialStatus))
       .toBe('function');
-    await settings.getByLabel('GitHub token').fill(candidate === 'valid' ? 'fake-token' : 'bad');
-    await settings.getByRole('button', {name: 'Save token', exact: true}).click();
-    if (candidate === 'valid')
-      await expect(settings.getByText('Connected as reviewer', {exact: true})).toBeVisible();
-    else await expect(settings.getByRole('alert')).toBeVisible();
+    await expect(settings.getByText('Checking connection…', {exact: true})).toBeVisible();
+    await expect(settings.getByLabel('GitHub token')).toBeHidden();
+    await expect(settings.getByRole('button', {name: 'Remove token', exact: true})).toBeHidden();
     await settings.evaluate(() => window.releaseInitialStatus());
-    await expect(settings.getByText('Connected as reviewer', {exact: true})).toBeVisible();
-    if (candidate === 'invalid') await expect(settings.getByRole('alert')).toBeVisible();
-  });
-}
-
-for (const delayed of ['setToken', 'removeToken']) {
-  test(`late ${delayed} replies cannot overwrite a newer credential action`, async () => {
-    const settings = await connect();
-    await settings.evaluate((op) => {
-      const send = chrome.runtime.sendMessage.bind(chrome.runtime);
-      let held = false;
-      chrome.runtime.sendMessage = (...args) => {
-        const response = send(...args);
-        if (args[0]?.op !== op || held) return response;
-        held = true;
-        return response.then(
-          (result) =>
-            new Promise((resolve) => {
-              window.releaseOldCredentialAction = () => resolve(result);
-            }),
-        );
-      };
-    }, delayed);
-    if (delayed === 'setToken') {
-      await settings.getByLabel('GitHub token').fill('first-replacement');
-      await settings.getByRole('button', {name: 'Save token', exact: true}).click();
-    } else await settings.getByRole('button', {name: 'Remove token', exact: true}).click();
-    await expect
-      .poll(() => settings.evaluate(() => typeof window.releaseOldCredentialAction))
-      .toBe('function');
-    if (delayed === 'setToken') {
-      await settings.getByRole('button', {name: 'Remove token', exact: true}).click();
-      await expect(settings.getByText('Add a token to get started.', {exact: true})).toBeVisible();
+    if (candidate === 'setup') {
+      await expect(settings.getByRole('heading', {name: 'Create a token'})).toBeVisible();
+      await expect(settings.getByLabel('GitHub token')).toBeVisible();
+      await expect(settings.getByRole('button', {name: 'Remove token', exact: true})).toBeHidden();
     } else {
-      await settings.getByLabel('GitHub token').fill('newest-replacement');
-      await settings.getByRole('button', {name: 'Save token', exact: true}).click();
       await expect(settings.getByText('Connected as reviewer', {exact: true})).toBeVisible();
+      await expect(settings.getByRole('heading', {name: 'Create a token'})).toBeHidden();
+      await expect(settings.getByLabel('GitHub token')).toBeHidden();
     }
-    await settings.evaluate(() => window.releaseOldCredentialAction());
-    await expect(
-      settings.getByText(
-        delayed === 'setToken' ? 'Add a token to get started.' : 'Connected as reviewer',
-        {exact: true},
-      ),
-    ).toBeVisible();
-    await expect(settings.getByRole('alert')).toBeHidden();
   });
 }
 
 for (const op of ['setToken', 'removeToken']) {
   test(`a lost ${op} reply re-enables settings controls and reports an unknown outcome`, async () => {
-    const settings = await connect();
+    const settings = op === 'setToken' ? await options() : await connect();
+    if (op === 'setToken')
+      await expect(
+        settings.getByText(
+          'Add a personal access token to approve pull requests as your GitHub account.',
+          {exact: true},
+        ),
+      ).toBeVisible();
     await settings.evaluate(async (operation) => {
       const {timing} = await import(chrome.runtime.getURL('timing.js'));
       timing.optionsRequestMs = 100;
@@ -1420,7 +1405,9 @@ for (const op of ['setToken', 'removeToken']) {
     await settings.reload();
     await expect(
       settings.getByText(
-        op === 'setToken' ? 'Connected as reviewer' : 'Add a token to get started.',
+        op === 'setToken'
+          ? 'Connected as reviewer'
+          : 'Add a personal access token to approve pull requests as your GitHub account.',
         {exact: true},
       ),
     ).toBeVisible();

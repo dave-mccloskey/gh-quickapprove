@@ -21,32 +21,66 @@
           <span id="connection-badge">Not connected</span>
         </div>
         <p id="connection-status" role="status" aria-live="polite">Checking connection…</p>
-        <p class="description">
-          Add a personal access token to approve pull requests as your GitHub account.
-        </p>
-        <form id="token-form">
-          <label for="token">GitHub token</label>
-          <input
-            id="token"
-            name="token"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
-            autocapitalize="none"
-            maxlength="512"
-            placeholder="Paste your personal access token"
-            required
-          />
-          <p id="error" role="alert" hidden></p>
-          <div class="actions">
-            <button id="save" class="primary" type="submit">Save token</button
-            ><button id="remove" type="button" hidden>Remove token</button>
+        <div id="setup" hidden>
+          <h3 id="token-heading">Create a token</h3>
+          <ol>
+            <li>
+              <a
+                href="https://github.com/settings/personal-access-tokens/new?name=GitHub%20Quick%20Approve&amp;description=Approve%20pull%20requests%20from%20the%20GitHub%20header&amp;expires_in=180&amp;pull_requests=write"
+                target="_blank"
+                rel="noopener noreferrer"
+                >Create a fine-grained personal access token <span aria-hidden="true">↗</span></a
+              >
+              with the name, description, 180-day expiration, and Pull requests permission
+              prefilled.
+            </li>
+            <li>Select the repository owner, then choose <strong>All repositories</strong>.</li>
+            <li>
+              Confirm <strong>Pull requests</strong> is set to <strong>Read and write</strong>,
+              generate the token, and paste it below. Your organization may require a shorter
+              expiration.
+            </li>
+          </ol>
+          <div class="token-notes">
+            <p>
+              GitHub requires you to select repository access on its form. All repositories covers
+              the selected owner; it does not include repositories owned by other users or
+              organizations.
+            </p>
+            <p>
+              Some organizations require approval or SSO authorization. Use a token for the same
+              account you’re signed in to on GitHub.
+            </p>
+            <p>
+              A compatible classic token also works; private repositories require the broader
+              <code>repo</code> scope. Prefer a fine-grained token when possible.
+            </p>
           </div>
-        </form>
-        <div id="return" hidden>
-          <p>You’re connected. Return to your PR and click the amber review button to approve.</p>
-          <button id="return-button" type="button">Return to your PR</button>
+          <form id="token-form">
+            <label for="token">GitHub token</label>
+            <input
+              id="token"
+              name="token"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+              autocapitalize="none"
+              maxlength="512"
+              placeholder="Paste your personal access token"
+              required
+            />
+            <div class="actions">
+              <button id="save" class="primary" type="submit">Save token</button>
+            </div>
+          </form>
         </div>
+        <div id="connected" hidden>
+          <p class="description">Return to your PR and click the amber review button to approve.</p>
+          <div class="actions">
+            <button id="remove" type="button">Remove token</button>
+          </div>
+        </div>
+        <p id="error" role="alert" hidden></p>
       </section>
       <section class="card review-preferences" aria-labelledby="review-preference-heading">
         <h2 id="review-preference-heading">Pending review</h2>
@@ -158,38 +192,6 @@
           Off by default.
         </p>
         <p id="shortcut-status" role="status" aria-live="polite">Loading shortcut preference…</p>
-      </section>
-      <section class="instructions" aria-labelledby="token-heading">
-        <h2 id="token-heading">Create a token</h2>
-        <ol>
-          <li>
-            <a
-              href="https://github.com/settings/personal-access-tokens/new?name=GitHub%20Quick%20Approve&amp;description=Approve%20pull%20requests%20from%20the%20GitHub%20header&amp;expires_in=180&amp;pull_requests=write"
-              target="_blank"
-              rel="noopener noreferrer"
-              >Create a fine-grained personal access token <span aria-hidden="true">↗</span></a
-            >
-            with the name, description, 180-day expiration, and Pull requests permission prefilled.
-          </li>
-          <li>Select the repository owner, then choose <strong>All repositories</strong>.</li>
-          <li>
-            Confirm <strong>Pull requests</strong> is set to <strong>Read and write</strong>,
-            generate the token, and paste it above. Your organization may require a shorter
-            expiration.
-          </li>
-        </ol>
-        <p>
-          GitHub requires you to select repository access on its form. All repositories covers the
-          selected owner; it does not include repositories owned by other users or organizations.
-        </p>
-        <p>
-          Some organizations require approval or SSO authorization. Use a token for the same account
-          you’re signed in to on GitHub.
-        </p>
-        <p>
-          A compatible classic token also works; private repositories require the broader
-          <code>repo</code> scope. Prefer a fine-grained token when possible.
-        </p>
       </section>
       <section class="card diagnostics" aria-labelledby="diagnostics-heading">
         <h2 id="diagnostics-heading">Bug reports</h2>

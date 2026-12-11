@@ -161,16 +161,22 @@ button:disabled {
   color: #f85149;
   margin-bottom: 0;
 }
-#return {
-  border-top: 1px solid var(--border);
-  margin-top: 24px;
-  padding-top: 8px;
+h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 24px 0 0;
 }
-#return p {
-  color: var(--muted);
+.review-preferences h2 + fieldset {
+  margin-top: 12px;
 }
-.instructions {
-  margin: 28px 0;
+#connected .description {
+  margin-bottom: 0;
+}
+.token-notes {
+  margin-bottom: 24px;
+}
+.token-notes p {
+  margin: 8px 0 0;
 }
 ol {
   padding-left: 22px;
@@ -187,7 +193,7 @@ a {
 a:hover {
   text-decoration: underline;
 }
-.instructions p,
+.token-notes p,
 footer {
   font-size: 12px;
   color: var(--muted);
