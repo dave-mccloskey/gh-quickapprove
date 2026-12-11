@@ -64,12 +64,17 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
     });
     new MutationObserver((records) => {
       if (
-        records.some((record) => !root.contains(record.target) && !panel?.contains(record.target))
+        records.some((record) =>
+          record.type === 'characterData'
+            ? root.previousElementSibling?.contains(record.target)
+            : !root.contains(record.target) && !panel?.contains(record.target),
+        )
       )
         schedule();
     }).observe(document.documentElement, {
       subtree: true,
       childList: true,
+      characterData: true,
       attributes: true,
       attributeFilter: ['content', 'href', 'aria-label'],
     });
@@ -171,12 +176,28 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
       context?.route !== controller.context?.route ||
       context?.pageUser !== controller.context?.pageUser;
     const status = pageState();
+    const anchor = next ? findAnchor() : undefined;
+    const pendingCount = anchor && pendingCommentCount(anchor);
+    const pendingCountChanged =
+      pendingCount !== undefined && pendingCount !== controller.pendingCommentCount;
     const statusChanged = Boolean(status && status !== controller.pageState);
     if (statusChanged)
       recordDiagnostic('ui.prState', {pageState: status, generation: controller.epoch});
     void dispatch(
-      {type: 'observe', context, pageState: status, now: performance.now()},
-      statusChanged && !changed ? 'page-state' : 'route',
+      {
+        type: 'observe',
+        context,
+        pageState: status,
+        pendingCommentCount: pendingCount,
+        now: performance.now(),
+      },
+      changed
+        ? 'route'
+        : statusChanged
+          ? 'page-state'
+          : pendingCountChanged
+            ? 'pending-comments'
+            : 'route',
     );
     if (changed) {
       if (next) void refreshStack();
@@ -186,11 +207,6 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
         pageUserPresent: Boolean(pageUser()),
       });
     }
-    if (!next) {
-      root?.remove();
-      return;
-    }
-    const anchor = findAnchor();
     if (!anchor) {
       root?.remove();
       return;
@@ -215,9 +231,15 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
     );
     return (
       buttons.find((candidate) => candidate.className.includes('ReviewMenuButton')) ??
-      buttons.find((candidate) => /^Submit review\b/i.test(candidate.textContent.trim())) ??
+      buttons.find((candidate) => pendingCommentCount(candidate) !== undefined) ??
       buttons.find((candidate) => /^Merge status$/i.test(candidate.textContent.trim()))
     );
+  }
+
+  function pendingCommentCount(button: HTMLButtonElement) {
+    // A nested count badge can abut the label in textContent.
+    const label = /^Submit review(?=\b|\d)\s*(\d+)?/i.exec(button.textContent.trim());
+    return label ? Number(label[1] ?? 0) : undefined;
   }
 
   function createControl() {

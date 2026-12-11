@@ -997,6 +997,37 @@ test('an accessible PR-state label change refreshes the approved button', async 
   expect(server.posts).toHaveLength(0);
 });
 
+test('the button follows GitHub’s pending comment count in the current tab', async () => {
+  await connect();
+  const page = await prPage();
+  const quickApprove = page.getByRole('button', {name: 'Quick approve', exact: true});
+  await expect(quickApprove).toBeVisible();
+
+  const nativeReview = page.getByTestId('review-button');
+  server.reviews = [
+    {id: 'PRR_pending', fullDatabaseId: '51', author: server.user, state: 'PENDING'},
+  ];
+  await nativeReview.evaluate((button) => {
+    const count = document.createElement('span');
+    count.textContent = '1';
+    count.dataset.testid = 'pending-count';
+    button.replaceChildren('Submit review', count, ' ▾');
+  });
+  const locked = page.getByRole('button', {name: 'Finish your pending review in GitHub'});
+  await expect(locked).toBeVisible({timeout: 1500});
+
+  const readsBefore = server.readRequests;
+  await nativeReview.getByTestId('pending-count').evaluate((count) => {
+    count.firstChild.data = '2';
+  });
+  await expect.poll(() => server.readRequests).toBeGreaterThan(readsBefore);
+
+  server.reviews = [];
+  await nativeReview.getByTestId('pending-count').evaluate((count) => count.remove());
+  await expect(quickApprove).toBeVisible({timeout: 1500});
+  expect(server.posts).toHaveLength(0);
+});
+
 test('a merge arriving during approval wins over the late approval response', async () => {
   await connect();
   let release;

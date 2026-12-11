@@ -23,6 +23,7 @@ interface ControllerBase {
   epoch: number;
   sequence: number;
   pageState: string;
+  pendingCommentCount?: number;
   view: ControllerView;
 }
 
@@ -48,7 +49,12 @@ type ControllerState = ControllerBase &
   );
 
 type ControllerEvent = {now: number} & (
-  | {type: 'observe'; context: ControllerContext | null; pageState: string}
+  | {
+      type: 'observe';
+      context: ControllerContext | null;
+      pageState: string;
+      pendingCommentCount?: number;
+    }
   | {type: 'reset'}
   | {type: 'refresh'; op: ControllerRead; force?: boolean}
   | {type: 'approve'}
@@ -78,6 +84,7 @@ function transitionController(state: ControllerState, event: ControllerEvent): C
     return {
       epoch: base.epoch,
       pageState: base.pageState,
+      pendingCommentCount: base.pendingCommentCount,
       view: base.view,
       phase: 'reading',
       context,
@@ -100,13 +107,20 @@ function transitionController(state: ControllerState, event: ControllerEvent): C
           epoch: state.epoch + 1,
           sequence: state.sequence + 1,
           pageState: event.pageState,
+          pendingCommentCount: event.pendingCommentCount,
         };
         return event.context ? read(event.context, base) : base;
       }
-      if (!event.pageState || event.pageState === state.pageState || !state.context) return state;
+      const pageState = event.pageState || state.pageState;
+      const pendingCommentCount = event.pendingCommentCount ?? state.pendingCommentCount;
+      if (
+        !state.context ||
+        (pageState === state.pageState && pendingCommentCount === state.pendingCommentCount)
+      )
+        return state;
       if (state.phase === 'approving')
-        return {...state, pageState: event.pageState, deferredRefresh: true};
-      return read(state.context, {...state, pageState: event.pageState});
+        return {...state, pageState, pendingCommentCount, deferredRefresh: true};
+      return read(state.context, {...state, pageState, pendingCommentCount});
     }
     case 'refresh':
       if (
@@ -129,6 +143,7 @@ function transitionController(state: ControllerState, event: ControllerEvent): C
         epoch: state.epoch,
         sequence,
         pageState: state.pageState,
+        pendingCommentCount: state.pendingCommentCount,
         view: state.view,
         phase: 'approving',
         context: state.context,
@@ -152,6 +167,7 @@ function transitionController(state: ControllerState, event: ControllerEvent): C
         epoch: state.epoch,
         sequence: state.sequence,
         pageState: state.pageState,
+        pendingCommentCount: state.pendingCommentCount,
         view: event.view,
       };
       return state.phase === 'approving' && state.deferredRefresh
