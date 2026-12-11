@@ -10,7 +10,8 @@ const remove = requiredElement('remove', HTMLButtonElement);
 const status = requiredElement('connection-status', HTMLElement);
 const badge = requiredElement('connection-badge', HTMLElement);
 const error = requiredElement('error', HTMLElement);
-const returnSection = requiredElement('return', HTMLElement);
+const setupSection = requiredElement('setup', HTMLElement);
+const connectedSection = requiredElement('connected', HTMLElement);
 let actionRevision = 0;
 let connectionRevision = 0;
 let saveRevision = 0;
@@ -213,10 +214,15 @@ async function loadStatus() {
     const result = await send({op: 'status'});
     if (connection !== connectionRevision) return;
     if (['connected', 'invalid', 'setup'].includes(result.kind)) renderStatus(result);
-    else if (action === actionRevision) showError(result.label);
+    else if (action === actionRevision) {
+      setupSection.hidden = false;
+      showError(result.label);
+    }
   } catch {
-    if (action === actionRevision)
+    if (action === actionRevision) {
+      setupSection.hidden = false;
       showError('Could not load settings. Reload the extension and try again.');
+    }
   }
 }
 
@@ -276,15 +282,16 @@ function renderStatus(result: ViewState) {
     ? `Connected as ${result.login}`
     : result.kind === 'invalid'
       ? 'GitHub token expired or invalid. Add a replacement below.'
-      : 'Add a token to get started.';
+      : 'Add a personal access token to approve pull requests as your GitHub account.';
   badge.textContent = connected
     ? 'Connected'
     : result.kind === 'invalid'
       ? 'Update token'
       : 'Not connected';
   badge.dataset.connected = String(connected);
-  remove.hidden = !result.login;
-  returnSection.hidden = !connected;
+  setupSection.hidden = connected;
+  connectedSection.hidden = !connected;
+  if (connected) error.hidden = true;
 }
 
 function showError(message: string) {
