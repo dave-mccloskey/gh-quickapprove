@@ -9,6 +9,7 @@ const save = requiredElement('save', HTMLButtonElement);
 const remove = requiredElement('remove', HTMLButtonElement);
 const status = requiredElement('connection-status', HTMLElement);
 const badge = requiredElement('connection-badge', HTMLElement);
+const heading = requiredElement('connection-heading', HTMLElement);
 const error = requiredElement('error', HTMLElement);
 const setupSection = requiredElement('setup', HTMLElement);
 const connectedSection = requiredElement('connected', HTMLElement);
@@ -24,7 +25,6 @@ form.addEventListener('submit', (event) => {
 remove.addEventListener('click', () => {
   void removeToken();
 });
-requiredElement('return-button', HTMLButtonElement).addEventListener('click', () => window.close());
 window.addEventListener('pagehide', () => {
   input.value = '';
 });
@@ -289,6 +289,7 @@ function renderStatus(result: ViewState) {
       ? 'Update token'
       : 'Not connected';
   badge.dataset.connected = String(connected);
+  heading.textContent = connected ? 'GitHub account' : 'Connect GitHub';
   setupSection.hidden = connected;
   connectedSection.hidden = !connected;
   if (connected) error.hidden = true;

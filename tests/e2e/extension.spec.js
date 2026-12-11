@@ -630,8 +630,11 @@ test('token removal refreshes PR into setup', async () => {
   const settings = await connect();
   const page = await prPage();
   await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeVisible();
+  await expect(settings.getByRole('heading', {name: 'GitHub account'})).toBeVisible();
+  await expect(settings.getByRole('button', {name: 'Return to your PR'})).toHaveCount(0);
   await settings.getByRole('button', {name: 'Remove token', exact: true}).click();
   await expect(page.getByRole('button', {name: 'Set up Quick Approve', exact: true})).toBeVisible();
+  await expect(settings.getByRole('heading', {name: 'Connect GitHub'})).toBeVisible();
   await expect(settings.getByRole('heading', {name: 'Create a token'})).toBeVisible();
   await expect(settings.getByLabel('GitHub token')).toBeVisible();
   await expect(settings.getByRole('button', {name: 'Remove token', exact: true})).toBeHidden();
