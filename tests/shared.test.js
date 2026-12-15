@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {parsePrUrl, reduceState} from '../dist/extension/shared.js';
+import {parsePrUrl, reduceState, releaseInfo} from '../dist/extension/shared.js';
 
 const user = {id: 7, login: 'reviewer'};
 const pr = {id: 99, state: 'open', merged: false, user: {id: 8}, head: {sha: 'a'.repeat(40)}};
@@ -97,4 +97,15 @@ test('configured actions apply only to an identifiable own pending review', () =
     state({reviews: [pending], pendingAttempt: true, pendingReviewAction: 'approve'}).kind,
     'uncertain',
   );
+});
+
+test('release builds link their version to its GitHub release and dev builds say so', () => {
+  assert.deepEqual(releaseInfo({version: '2026.12.11.2', version_name: '2026.12.11.2'}), {
+    label: 'Version 2026.12.11.2',
+    url: 'https://github.com/dave-mccloskey/gh-quickapprove/releases/tag/2026.12.11.2',
+  });
+  assert.deepEqual(releaseInfo({version: '0.1.0'}), {label: 'Development build 0.1.0'});
+  assert.deepEqual(releaseInfo({version: '0.1.0', version_name: '../../x'}), {
+    label: 'Development build 0.1.0',
+  });
 });

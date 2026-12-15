@@ -92,3 +92,16 @@ export function reduceState({
   if (decisive?.state === 'APPROVED') return result('approved', 'You approved this PR');
   return result('available', 'Quick approve');
 }
+
+export const repositoryUrl = 'https://github.com/dave-mccloskey/gh-quickapprove';
+
+/** Release builds carry their release name; anything else is a local build. */
+export function releaseInfo(manifest: {version: string; version_name?: string}): {
+  label: string;
+  url?: string;
+} {
+  const release = manifest.version_name;
+  if (release && /^\d{4}\.\d{2}\.\d{2}\.[1-9]\d*$/.test(release))
+    return {label: `Version ${release}`, url: `${repositoryUrl}/releases/tag/${release}`};
+  return {label: `Development build ${manifest.version}`};
+}
