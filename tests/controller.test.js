@@ -3,8 +3,8 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {test} from 'node:test';
 
-const {initialController, transitionController} = runInNewContext(
-  `${readFileSync('dist/extension/controller.js', 'utf8')}\n({initialController, transitionController});`,
+const {initialController, transitionController, trackPageHead} = runInNewContext(
+  `${readFileSync('dist/extension/controller.js', 'utf8')}\n({initialController, transitionController, trackPageHead});`,
 );
 const context = {route: '/example/widget/pull/4573', pageUser: 'reviewer'};
 const available = {kind: 'available', label: 'Quick approve', sha: 'a'.repeat(40)};
@@ -114,4 +114,54 @@ test('pending submission snapshots action and review ID while duplicate activati
   assert.equal(write.action, 'changes');
   assert.equal(write.reviewId, 'PRR_pending');
   assert.equal(step(write, {type: 'approve'}), write);
+});
+
+test('page head revisions advance only for a new head, base or Files refresh prompt', () => {
+  const route = context.route;
+  const page = {base: 'main', commitCount: '1', commits: ['a'.repeat(40)], refreshVisible: false};
+  const seeded = trackPageHead(undefined, route, {commits: [], refreshVisible: false});
+  const loaded = trackPageHead(seeded, route, page);
+  assert.equal(loaded.revision, 0, 'values seen for the first time only seed the tracker');
+  const unchanged = [
+    {...page, commits: []},
+    {...page, base: undefined, commitCount: undefined},
+    {...page, refreshVisible: false},
+  ];
+  for (const next of unchanged) assert.equal(trackPageHead(loaded, route, next).revision, 0);
+  const changes = [
+    {...page, commits: ['b'.repeat(40)]},
+    {...page, commitCount: '2'},
+    {...page, base: 'trunk'},
+    {...page, refreshVisible: true},
+  ];
+  for (const next of changes) assert.equal(trackPageHead(loaded, route, next).revision, 1);
+
+  const pushed = trackPageHead(loaded, route, {...page, commits: ['b'.repeat(40)]});
+  const scrolledBack = trackPageHead(pushed, route, page);
+  assert.equal(scrolledBack.revision, 1, 'a re-rendered commit was already seen');
+  const prompted = trackPageHead(scrolledBack, route, {...page, refreshVisible: true});
+  const dismissed = trackPageHead(prompted, route, page);
+  assert.equal(dismissed.revision, 2, 'dismissing the Files refresh prompt is not a new head');
+  assert.equal(trackPageHead(dismissed, '/example/widget/pull/23', page).revision, 0);
+});
+
+test('a head revision re-reads the state, or defers until approval completes', () => {
+  const state = ready();
+  const observe = (current, headRevision) =>
+    step(current, {type: 'observe', context, pageState: 'open', headRevision});
+  const seeded = observe(state, 0);
+  const seededRead = step(seeded, {type: 'complete', token: seeded.operation, view: available});
+  assert.equal(observe(seededRead, 0), seededRead);
+  assert.equal(observe(seededRead, undefined), seededRead);
+  const next = observe(seededRead, 1);
+  assert.equal(next.phase, 'reading');
+  assert.equal(next.headRevision, 1);
+
+  const write = step(seededRead, {type: 'approve'});
+  const deferred = observe(write, 1);
+  assert.equal(deferred.phase, 'approving');
+  assert.equal(deferred.deferredRefresh, true);
+  const done = step(deferred, {type: 'complete', token: write.operation, view: available});
+  assert.equal(done.phase, 'reading');
+  assert.equal(done.headRevision, 1);
 });

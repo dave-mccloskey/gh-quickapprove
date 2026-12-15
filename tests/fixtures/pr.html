@@ -148,12 +148,16 @@
     <main>
       <h2>Improve search results</h2>
       <p>
-        <span class="prc-StateLabel-StateLabel-fixture">Open</span> &nbsp; contributor opened this
-        pull request
+        <span class="prc-StateLabel-StateLabel-fixture">Open</span> &nbsp; contributor wants to
+        merge into
+        <span class="baseBranchGroup__fixture"
+          ><a class="branchName__fixture" href="/example/widget/tree/main">main</a></span
+        >
       </p>
       <nav>
         <a href="/example/widget/pull/23">Overview</a
-        ><a href="/example/widget/pull/23/commits">Commits</a
+        ><a id="prs-commits-anchor-tab" href="/example/widget/pull/23/commits"
+          >Commits <span class="prc-CounterLabel-CounterLabel-fixture">1</span></a
         ><a href="/example/widget/pull/23/checks">Checks</a
         ><a href="/example/widget/pull/23/changes">Files changed</a>
       </nav>
@@ -162,6 +166,16 @@
         <h3>Summary</h3>
         Improve result ordering and add coverage for empty queries.
       </div>
+      <ol class="card" data-testid="timeline" style="list-style: none">
+        <li>
+          <a
+            aria-label="Commit aaaaaaa"
+            href="/example/widget/pull/23/changes/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            >aaaaaaa</a
+          >
+          Improve result ordering
+        </li>
+      </ol>
     </main>
     <script>
       document.querySelectorAll('nav a').forEach((link) =>
