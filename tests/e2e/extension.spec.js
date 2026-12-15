@@ -238,6 +238,114 @@ test('a changed PR head can refresh approval status without reloading the page',
   expect(server.posts[0].commitOid).toBe(latestHead);
 });
 
+// GitHub live-updates these parts of an open PR page after a push or a base change.
+const liveHeadUpdates = {
+  'a new commit in the timeline': async (page, head) => {
+    await page.getByTestId('timeline').evaluate((timeline, oid) => {
+      const item = document.createElement('li');
+      const link = document.createElement('a');
+      link.href = `/example/widget/pull/23/changes/${oid}`;
+      link.setAttribute('aria-label', `Commit ${oid.slice(0, 7)}`);
+      link.textContent = oid.slice(0, 7);
+      item.append(link, ' Address review feedback');
+      timeline.prepend(item);
+    }, head);
+  },
+  'a force-push that replaces the timeline commit': async (page, head) => {
+    await page.getByRole('link', {name: 'Commit aaaaaaa'}).evaluate((link, oid) => {
+      link.href = `/example/widget/pull/23/changes/${oid}`;
+      link.setAttribute('aria-label', `Commit ${oid.slice(0, 7)}`);
+      link.textContent = oid.slice(0, 7);
+    }, head);
+  },
+  'the Files changed Refresh button': async (page) => {
+    await page.locator('main').evaluate((main) => {
+      const refresh = document.createElement('a');
+      refresh.href = '/example/widget/pull/23/changes';
+      refresh.dataset.refreshButtonVisible = 'true';
+      refresh.setAttribute('aria-label', 'Refresh');
+      refresh.textContent = 'Refresh';
+      main.prepend(refresh);
+    });
+  },
+  'the Commits counter alone': async (page) => {
+    await page
+      .locator('#prs-commits-anchor-tab [class*="CounterLabel"]')
+      .evaluate((counter) => (counter.firstChild.data = '2'));
+  },
+};
+
+for (const [update, apply] of Object.entries(liveHeadUpdates)) {
+  test(`${update} refreshes approval status so approval uses the new head`, async () => {
+    await connect();
+    const page = await prPage();
+    const approve = page.getByRole('button', {name: 'Quick approve', exact: true});
+    await expect(approve).toBeVisible();
+    const pullReads = () =>
+      server.requests.filter(({query}) => /query QuickApprovePull\b/.test(query)).length;
+    const readsBefore = pullReads();
+
+    const latestHead = 'b'.repeat(40);
+    server.pr.headRefOid = latestHead;
+    await apply(page, latestHead);
+    await expect.poll(pullReads).toBeGreaterThan(readsBefore);
+    await expect(approve).toBeVisible();
+
+    await approve.click();
+    await expect(page.getByRole('button', {name: 'You approved this PR'})).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect(server.posts).toHaveLength(1);
+    expect(server.posts[0].commitOid).toBe(latestHead);
+  });
+}
+
+test('a base PR merging below a stacked PR refreshes its approval in place', async () => {
+  server.reviews = [
+    {fullDatabaseId: '61', author: server.user, state: 'APPROVED', commit: {oid: sha}},
+  ];
+  await connect();
+  const page = await prPage();
+  await expect(page.getByRole('button', {name: 'You approved this PR'})).toBeVisible();
+  await page.evaluate(() => {
+    window.originalPrDocument = true;
+  });
+
+  // GitHub retargets the child to main and, with stale-review dismissal, drops the approval.
+  server.reviews[0].state = 'DISMISSED';
+  await page.getByRole('link', {name: 'main', exact: true}).evaluate((link) => {
+    link.href = '/example/widget/tree/trunk';
+    link.textContent = 'trunk';
+  });
+  await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeVisible();
+  expect(await page.evaluate(() => window.originalPrDocument)).toBe(true);
+  expect(server.posts).toHaveLength(0);
+});
+
+test('re-rendered commits and a dismissed Files Refresh button do not re-read approval status', async () => {
+  await connect();
+  const page = await prPage();
+  await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeVisible();
+  await page.waitForTimeout(300);
+  const readsBefore = server.readRequests;
+
+  // Virtualized lists remove and re-add commits the page has already shown.
+  const commit = page.getByRole('link', {name: 'Commit aaaaaaa'});
+  await commit.evaluate((link) => {
+    const item = link.closest('li');
+    const list = item.parentElement;
+    item.remove();
+    list.append(item);
+  });
+  // Clicking GitHub's Refresh reloads the diff and hides the button again.
+  await page.locator('main').evaluate((main) => {
+    const refresh = document.createElement('a');
+    refresh.dataset.refreshButtonVisible = 'false';
+    main.prepend(refresh);
+  });
+  await page.waitForTimeout(500);
+  expect(server.readRequests).toBe(readsBefore);
+});
+
 test('missing token opens packaged setup without submitting', async () => {
   const page = await prPage();
   const button = page.getByRole('button', {name: 'Set up Quick Approve', exact: true});

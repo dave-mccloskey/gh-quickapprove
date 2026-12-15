@@ -513,6 +513,7 @@ const CHOICE_FIELDS: Record<string, string[]> = {
     'route',
     'page-state',
     'pending-comments',
+    'pr-head',
     'focus',
     'visibility',
     'notification',

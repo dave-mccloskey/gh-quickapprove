@@ -3,6 +3,7 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
 
 (() => {
   let controller = initialController();
+  let head: HeadTracker | undefined;
   const root = document.createElement('span');
   const button = document.createElement('button');
   const tooltip = document.createElement('span');
@@ -66,7 +67,8 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
       if (
         records.some((record) =>
           record.type === 'characterData'
-            ? root.previousElementSibling?.contains(record.target)
+            ? root.previousElementSibling?.contains(record.target) ||
+              record.target.parentElement?.closest('#prs-commits-anchor-tab')
             : !root.contains(record.target) && !panel?.contains(record.target),
         )
       )
@@ -76,7 +78,7 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
       childList: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ['content', 'href', 'aria-label'],
+      attributeFilter: ['content', 'href', 'aria-label', 'data-refresh-button-visible'],
     });
     for (const event of ['turbo:load', 'turbo:render', 'pjax:end'])
       document.addEventListener(event, () => schedule());
@@ -180,6 +182,8 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
     const pendingCount = anchor && pendingCommentCount(anchor);
     const pendingCountChanged =
       pendingCount !== undefined && pendingCount !== controller.pendingCommentCount;
+    head = next ? trackPageHead(head, next, pageHead(next)) : undefined;
+    const headChanged = !changed && head !== undefined && head.revision !== controller.headRevision;
     const statusChanged = Boolean(status && status !== controller.pageState);
     if (statusChanged)
       recordDiagnostic('ui.prState', {pageState: status, generation: controller.epoch});
@@ -189,6 +193,7 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
         context,
         pageState: status,
         pendingCommentCount: pendingCount,
+        headRevision: head?.revision,
         now: performance.now(),
       },
       changed
@@ -197,7 +202,9 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
           ? 'page-state'
           : pendingCountChanged
             ? 'pending-comments'
-            : 'route',
+            : headChanged
+              ? 'pr-head'
+              : 'route',
     );
     if (changed) {
       if (next) void refreshStack();
@@ -690,6 +697,25 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
       if (['open', 'draft', 'closed', 'merged'].includes(label)) return label;
     }
     return '';
+  }
+
+  function pageHead(route: string): PageHead {
+    const text = (selector: string) =>
+      document.querySelector(selector)?.textContent.trim() || undefined;
+    const commits = new Set<string>();
+    for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href*="/pull/"]')) {
+      if (link.origin !== location.origin || root.contains(link)) continue;
+      const oid = link.pathname
+        .slice(route.length)
+        .match(/^\/(?:changes|commits|files)\/([\da-f]{40})(?=\/|$)/i)?.[1];
+      if (oid && link.pathname.startsWith(route)) commits.add(oid.toLowerCase());
+    }
+    return {
+      base: text('[class*="baseBranchGroup"] a[href*="/tree/"]'),
+      commitCount: text('#prs-commits-anchor-tab [class*="CounterLabel"]'),
+      commits: [...commits],
+      refreshVisible: Boolean(document.querySelector('[data-refresh-button-visible="true"]')),
+    };
   }
 
   function prRoute() {

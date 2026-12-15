@@ -24,6 +24,7 @@ interface ControllerBase {
   sequence: number;
   pageState: string;
   pendingCommentCount?: number;
+  headRevision?: number;
   view: ControllerView;
 }
 
@@ -54,6 +55,7 @@ type ControllerEvent = {now: number} & (
       context: ControllerContext | null;
       pageState: string;
       pendingCommentCount?: number;
+      headRevision?: number;
     }
   | {type: 'reset'}
   | {type: 'refresh'; op: ControllerRead; force?: boolean}
@@ -61,7 +63,58 @@ type ControllerEvent = {now: number} & (
   | {type: 'complete'; token: ControllerToken; view: ControllerView}
 );
 
-/* exported initialController, transitionController */
+/** What GitHub's live-updating PR page shows about the head and base, when present. */
+interface PageHead {
+  base?: string;
+  commitCount?: string;
+  commits: string[];
+  refreshVisible: boolean;
+}
+
+interface HeadTracker {
+  route: string;
+  revision: number;
+  base?: string;
+  commitCount?: string;
+  commits: Set<string>;
+  refreshVisible: boolean;
+}
+
+/* exported initialController, transitionController, trackPageHead */
+/**
+ * Advances the revision when GitHub live-updates a PR to a new head or base. Values seed on
+ * first sight, so progressive rendering, and commits re-rendered by scrolling, never count.
+ */
+function trackPageHead(
+  tracker: HeadTracker | undefined,
+  route: string,
+  page: PageHead,
+): HeadTracker {
+  if (!tracker || tracker.route !== route)
+    return {
+      route,
+      revision: 0,
+      base: page.base,
+      commitCount: page.commitCount,
+      commits: new Set(page.commits),
+      refreshVisible: page.refreshVisible,
+    };
+  const differs = (seen?: string, next?: string) => Boolean(seen && next && seen !== next);
+  const changed =
+    differs(tracker.base, page.base) ||
+    differs(tracker.commitCount, page.commitCount) ||
+    (tracker.commits.size > 0 && page.commits.some((oid) => !tracker.commits.has(oid))) ||
+    (page.refreshVisible && !tracker.refreshVisible);
+  return {
+    route,
+    revision: tracker.revision + (changed ? 1 : 0),
+    base: page.base ?? tracker.base,
+    commitCount: page.commitCount ?? tracker.commitCount,
+    commits: new Set([...tracker.commits, ...page.commits]),
+    refreshVisible: page.refreshVisible,
+  };
+}
+
 function initialController(): ControllerState {
   return {
     phase: 'inactive',
@@ -85,6 +138,7 @@ function transitionController(state: ControllerState, event: ControllerEvent): C
       epoch: base.epoch,
       pageState: base.pageState,
       pendingCommentCount: base.pendingCommentCount,
+      headRevision: base.headRevision,
       view: base.view,
       phase: 'reading',
       context,
@@ -108,19 +162,23 @@ function transitionController(state: ControllerState, event: ControllerEvent): C
           sequence: state.sequence + 1,
           pageState: event.pageState,
           pendingCommentCount: event.pendingCommentCount,
+          headRevision: event.headRevision,
         };
         return event.context ? read(event.context, base) : base;
       }
       const pageState = event.pageState || state.pageState;
       const pendingCommentCount = event.pendingCommentCount ?? state.pendingCommentCount;
+      const headRevision = event.headRevision ?? state.headRevision;
       if (
         !state.context ||
-        (pageState === state.pageState && pendingCommentCount === state.pendingCommentCount)
+        (pageState === state.pageState &&
+          pendingCommentCount === state.pendingCommentCount &&
+          headRevision === state.headRevision)
       )
         return state;
-      if (state.phase === 'approving')
-        return {...state, pageState, pendingCommentCount, deferredRefresh: true};
-      return read(state.context, {...state, pageState, pendingCommentCount});
+      const observed = {pageState, pendingCommentCount, headRevision};
+      if (state.phase === 'approving') return {...state, ...observed, deferredRefresh: true};
+      return read(state.context, {...state, ...observed});
     }
     case 'refresh':
       if (
@@ -144,6 +202,7 @@ function transitionController(state: ControllerState, event: ControllerEvent): C
         sequence,
         pageState: state.pageState,
         pendingCommentCount: state.pendingCommentCount,
+        headRevision: state.headRevision,
         view: state.view,
         phase: 'approving',
         context: state.context,
@@ -168,6 +227,7 @@ function transitionController(state: ControllerState, event: ControllerEvent): C
         sequence: state.sequence,
         pageState: state.pageState,
         pendingCommentCount: state.pendingCommentCount,
+        headRevision: state.headRevision,
         view: event.view,
       };
       return state.phase === 'approving' && state.deferredRefresh
