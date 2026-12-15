@@ -209,8 +209,12 @@ code {
   border-radius: 4px;
 }
 footer {
+  margin-top: 32px;
   border-top: 1px solid var(--border);
   padding-top: 20px;
+}
+footer .about {
+  margin: 12px 0 0;
 }
 [hidden] {
   display: none !important;

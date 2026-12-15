@@ -1,7 +1,7 @@
 import {timing} from './timing.js';
 import type {ExtensionMessage, ViewState} from './model.js';
 import {isRecord} from './diagnostics.js';
-import {pendingReviewAction} from './shared.js';
+import {pendingReviewAction, releaseInfo, repositoryUrl} from './shared.js';
 
 const form = requiredElement('token-form', HTMLFormElement);
 const input = requiredElement('token', HTMLInputElement);
@@ -13,6 +13,7 @@ const heading = requiredElement('connection-heading', HTMLElement);
 const error = requiredElement('error', HTMLElement);
 const setupSection = requiredElement('setup', HTMLElement);
 const connectedSection = requiredElement('connected', HTMLElement);
+showRelease();
 let actionRevision = 0;
 let connectionRevision = 0;
 let saveRevision = 0;
@@ -316,6 +317,20 @@ async function send(message: ExtensionMessage): Promise<ViewState> {
   } finally {
     clearTimeout(timer);
   }
+}
+
+function showRelease() {
+  const release = releaseInfo(chrome.runtime.getManifest());
+  const version = requiredElement('version', HTMLElement);
+  if (release.url) {
+    const link = document.createElement('a');
+    link.href = release.url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = release.label;
+    version.replaceChildren(link);
+  } else version.textContent = release.label;
+  requiredElement('repository', HTMLAnchorElement).href = repositoryUrl;
 }
 
 function requiredElement<T extends HTMLElement>(id: string, type: {new (): T}): T {

@@ -346,6 +346,16 @@ test('re-rendered commits and a dismissed Files Refresh button do not re-read ap
   expect(server.readRequests).toBe(readsBefore);
 });
 
+test('settings footer shows the build version and links to the GitHub repository', async () => {
+  const page = await options();
+  const about = page.locator('footer');
+  await expect(about.getByText('Development build 0.1.0', {exact: true})).toBeVisible();
+  await expect(about.getByRole('link', {name: 'Source on GitHub'})).toHaveAttribute(
+    'href',
+    'https://github.com/dave-mccloskey/gh-quickapprove',
+  );
+});
+
 test('missing token opens packaged setup without submitting', async () => {
   const page = await prPage();
   const button = page.getByRole('button', {name: 'Set up Quick Approve', exact: true});
