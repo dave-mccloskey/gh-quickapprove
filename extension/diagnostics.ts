@@ -512,7 +512,7 @@ const CHOICE_FIELDS: Record<string, string[]> = {
   reason: [
     'route',
     'page-state',
-    'pending-comments',
+    'review-control',
     'pr-head',
     'focus',
     'visibility',

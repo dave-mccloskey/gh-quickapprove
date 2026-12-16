@@ -4,6 +4,7 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
 (() => {
   let controller = initialController();
   let head: HeadTracker | undefined;
+  let review: SignalTracker | undefined;
   const root = document.createElement('span');
   const button = document.createElement('button');
   const tooltip = document.createElement('span');
@@ -179,9 +180,13 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
       context?.pageUser !== controller.context?.pageUser;
     const status = pageState();
     const anchor = next ? findAnchor() : undefined;
-    const pendingCount = anchor && pendingCommentCount(anchor);
-    const pendingCountChanged =
-      pendingCount !== undefined && pendingCount !== controller.pendingCommentCount;
+    // Any change to the review button's text, such as GitHub's pending comment count, may
+    // mean a pending review started, grew or ended. Its text is a signal, not data to parse.
+    review = next
+      ? trackSignal(review, next, anchor && isReviewButton(anchor) ? anchor.textContent : undefined)
+      : undefined;
+    const reviewChanged =
+      !changed && review !== undefined && review.revision !== controller.reviewRevision;
     head = next ? trackPageHead(head, next, pageHead(next)) : undefined;
     const headChanged = !changed && head !== undefined && head.revision !== controller.headRevision;
     const statusChanged = Boolean(status && status !== controller.pageState);
@@ -192,7 +197,7 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
         type: 'observe',
         context,
         pageState: status,
-        pendingCommentCount: pendingCount,
+        reviewRevision: review?.revision,
         headRevision: head?.revision,
         now: performance.now(),
       },
@@ -200,8 +205,8 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
         ? 'route'
         : statusChanged
           ? 'page-state'
-          : pendingCountChanged
-            ? 'pending-comments'
+          : reviewChanged
+            ? 'review-control'
             : headChanged
               ? 'pr-head'
               : 'route',
@@ -237,16 +242,16 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
         candidate.getClientRects().length,
     );
     return (
-      buttons.find((candidate) => candidate.className.includes('ReviewMenuButton')) ??
-      buttons.find((candidate) => pendingCommentCount(candidate) !== undefined) ??
+      buttons.find(isReviewButton) ??
       buttons.find((candidate) => /^Merge status$/i.test(candidate.textContent.trim()))
     );
   }
 
-  function pendingCommentCount(button: HTMLButtonElement) {
-    // A nested count badge can abut the label in textContent.
-    const label = /^Submit review(?=\b|\d)\s*(\d+)?/i.exec(button.textContent.trim());
-    return label ? Number(label[1] ?? 0) : undefined;
+  function isReviewButton(button: HTMLButtonElement) {
+    return (
+      button.className.includes('ReviewMenuButton') ||
+      /^Submit review/i.test(button.textContent.trim())
+    );
   }
 
   function createControl() {
