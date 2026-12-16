@@ -4,7 +4,9 @@ Run **Create release** from `main` in GitHub Actions. It checks the project and 
 
 The listing links to this repository's `PRIVACY.md` and GitHub Issues. Make the repository public before publishing to Chrome Web Store. The support link uses its existing Issues tracker. Repository visibility is not changed by either workflow.
 
-Run **Submit to Chrome Web Store** separately with the release name. Choose **upload-only** to stop before review or **submit-for-review** to publish after Google approves it. The workflow checks the CRX signature against `scripts/crx-public.pem`, compares its payload with the release ZIP, and uploads the CRX. Use the dashboard for listing fields and images.
+**Create release** has two checkboxes, both on by default. **Upload to Chrome Web Store** starts **Submit to Chrome Web Store** for the new release once it is created. **Publish automatically** publishes it as soon as Google approves it; unchecked, the approved version is staged until you publish it from the dashboard. Clear the first checkbox to create only the GitHub release.
+
+You can also run **Submit to Chrome Web Store** yourself with a release name. Choose **upload-only** to stop before review, **publish-after-review** to publish once Google approves it, or **stage-after-review** to publish it yourself after approval. The workflow checks the CRX signature against `scripts/crx-public.pem`, compares its payload with the release ZIP, and uploads the CRX. Use the dashboard for listing fields and images.
 
 The `chrome-web-store` GitHub environment needs these values:
 

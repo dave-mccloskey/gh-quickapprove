@@ -8,13 +8,14 @@ on:
         required: true
         type: string
       mode:
-        description: 'Submit for review publishes after Google approval using existing visibility'
+        description: 'Both review modes submit for Google review; stage-after-review waits for you to publish from the dashboard'
         required: true
         type: choice
         default: upload-only
         options:
           - upload-only
-          - submit-for-review
+          - publish-after-review
+          - stage-after-review
 
 permissions:
   contents: read

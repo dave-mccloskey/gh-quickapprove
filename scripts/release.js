@@ -32,6 +32,7 @@ const name =
   );
 chromeVersion(name);
 process.env.RELEASE_NAME = name;
+if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `name=${name}\n`);
 if (reserved && run('git', ['rev-list', '-n', '1', name]).trim() !== sha)
   throw new Error('Reserved release tag points to another commit.');
 const releases = JSON.parse(
@@ -89,7 +90,7 @@ const previous = releases
   )
   .sort((a, b) => compareRelease(b, a))[0];
 const changes = run('git', ['log', '--format=- %s', previous ? `${previous}..${sha}` : sha]).trim();
-const notes = `Chrome version: ${chromeVersion(name)}\nSource commit: ${sha}\n\n${changes || 'No source changes since the preceding release.'}\n\nSigned upload package: gh-quickapprove-${name}.crx. The ZIP contains the identical extension payload. The separate store-materials ZIP contains listing copy, generic screenshots, privacy text, and submission instructions. SHA256SUMS covers both ZIPs and the signed CRX.\n\nKnown limitations: supports github.com’s new PR interface only; requires a user-supplied GitHub token; Quick approve submits immediately. Initial store setup and listing/privacy fields require the developer dashboard.\n\nThis GitHub release has not been submitted to Chrome Web Store. Use the separate Submit to Chrome Web Store workflow.\n`;
+const notes = `Chrome version: ${chromeVersion(name)}\nSource commit: ${sha}\n\n${changes || 'No source changes since the preceding release.'}\n\nSigned upload package: gh-quickapprove-${name}.crx. The ZIP contains the identical extension payload. The separate store-materials ZIP contains listing copy, generic screenshots, privacy text, and submission instructions. SHA256SUMS covers both ZIPs and the signed CRX.\n\nKnown limitations: supports github.com’s new PR interface only; requires a user-supplied GitHub token; Quick approve submits immediately. Initial store setup and listing/privacy fields require the developer dashboard.\n\nChrome Web Store uploads run in the separate Submit to Chrome Web Store workflow.\n`;
 await writeFile('dist/release/RELEASE-NOTES.md', notes);
 run('gh', [
   'release',
@@ -109,10 +110,7 @@ run('gh', [
   'dist/release/RELEASE-NOTES.md',
 ]);
 run('gh', ['release', 'edit', name, '--draft=false', '--latest']);
-await appendFile(
-  process.env.GITHUB_STEP_SUMMARY,
-  `Created release **${name}** from \`${sha}\`.\n\nChrome Web Store submission is a separate manual workflow.\n`,
-);
+await appendFile(process.env.GITHUB_STEP_SUMMARY, `Created release **${name}** from \`${sha}\`.\n`);
 console.log(await readFile('dist/release/release-info.json', 'utf8'));
 
 function run(command, args, env = process.env) {
