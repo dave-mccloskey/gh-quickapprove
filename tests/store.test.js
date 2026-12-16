@@ -45,24 +45,33 @@ test('upload-only waits for async completion and never submits for review', asyn
   assert.equal(fake.calls[1].body, settings.bytes);
 });
 
-test('review submission preserves review and blocks warnings', async () => {
-  const fake = api([
-    {body: {}},
-    {body: {uploadState: 'SUCCEEDED', crxVersion: settings.version}},
-    {body: {state: 'PENDING_REVIEW'}},
-    {body: {submittedItemRevisionStatus: {state: 'PENDING_REVIEW'}}},
-  ]);
-  const result = await submitPackage({
-    ...settings,
-    mode: 'submit-for-review',
-    request: fake.request,
+for (const [mode, publishType] of [
+  ['publish-after-review', 'DEFAULT_PUBLISH'],
+  ['stage-after-review', 'STAGED_PUBLISH'],
+]) {
+  test(`${mode} preserves review and blocks warnings`, async () => {
+    const fake = api([
+      {body: {}},
+      {body: {uploadState: 'SUCCEEDED', crxVersion: settings.version}},
+      {body: {state: 'PENDING_REVIEW'}},
+      {body: {submittedItemRevisionStatus: {state: 'PENDING_REVIEW'}}},
+    ]);
+    const result = await submitPackage({...settings, mode, request: fake.request});
+    assert.equal(result.submissionState, 'PENDING_REVIEW');
+    assert.deepEqual(JSON.parse(fake.calls[2].body), {
+      publishType,
+      skipReview: false,
+      blockOnWarnings: true,
+    });
   });
-  assert.equal(result.submissionState, 'PENDING_REVIEW');
-  assert.deepEqual(JSON.parse(fake.calls[2].body), {
-    publishType: 'DEFAULT_PUBLISH',
-    skipReview: false,
-    blockOnWarnings: true,
-  });
+}
+
+test('an unknown mode is rejected before any store request', async () => {
+  const fake = api([]);
+  await assert.rejects(
+    submitPackage({...settings, mode: 'submit-for-review', request: fake.request}),
+  );
+  assert.equal(fake.calls.length, 0);
 });
 
 test('upload failure, mismatched version, and processing timeout never publish', async () => {
@@ -79,7 +88,7 @@ test('upload failure, mismatched version, and processing timeout never publish',
     await assert.rejects(
       submitPackage({
         ...settings,
-        mode: 'submit-for-review',
+        mode: 'publish-after-review',
         request: fake.request,
         pollAttempts: 3,
       }),

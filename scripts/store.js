@@ -2,6 +2,14 @@ import {appendFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {readSignedPackage} from './verify-release.js';
 
+// Both submission modes go through Google review. A staged submission waits for the developer
+// to publish it from the dashboard after approval.
+const publishTypes = {
+  'upload-only': undefined,
+  'publish-after-review': 'DEFAULT_PUBLISH',
+  'stage-after-review': 'STAGED_PUBLISH',
+};
+
 export async function submitPackage({
   publisher,
   item,
@@ -17,7 +25,7 @@ export async function submitPackage({
     !/^[a-zA-Z0-9_-]+$/.test(publisher ?? '') ||
     !/^[a-p]{32}$/.test(item ?? '') ||
     !token ||
-    !['upload-only', 'submit-for-review'].includes(mode)
+    !Object.hasOwn(publishTypes, mode)
   ) {
     throw new Error('Invalid store configuration or submission mode.');
   }
@@ -69,7 +77,7 @@ export async function submitPackage({
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({
-      publishType: 'DEFAULT_PUBLISH',
+      publishType: publishTypes[mode],
       skipReview: false,
       blockOnWarnings: true,
     }),

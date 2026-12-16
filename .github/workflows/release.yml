@@ -2,6 +2,15 @@ name: Create release
 
 on:
   workflow_dispatch:
+    inputs:
+      upload_to_store:
+        description: 'Upload to Chrome Web Store and submit for review'
+        type: boolean
+        default: true
+      publish_automatically:
+        description: 'Publish automatically once Google approves (otherwise stage it for you to publish)'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -18,6 +27,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,7 +40,19 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run check
       - name: Package and create release
+        id: release
         run: node scripts/release.js
         env:
           CRX_SIGNING_PRIVATE_KEY: ${{ secrets.CRX_SIGNING_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}
+      # Google trusts only submit.yml's own runs for store access, so dispatch it rather than
+      # calling it from this workflow.
+      - name: Start Chrome Web Store submission
+        if: inputs.upload_to_store
+        run: |
+          gh workflow run submit.yml --ref main -f release="$RELEASE_NAME" -f mode="$SUBMISSION_MODE"
+          echo "Started **Submit to Chrome Web Store** for **$RELEASE_NAME** ($SUBMISSION_MODE). Follow it in [Actions]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/submit.yml)." >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NAME: ${{ steps.release.outputs.name }}
+          SUBMISSION_MODE: ${{ inputs.publish_automatically && 'publish-after-review' || 'stage-after-review' }}
