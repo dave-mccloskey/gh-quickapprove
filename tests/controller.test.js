@@ -3,8 +3,8 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {test} from 'node:test';
 
-const {initialController, transitionController, trackPageHead} = runInNewContext(
-  `${readFileSync('dist/extension/controller.js', 'utf8')}\n({initialController, transitionController, trackPageHead});`,
+const {initialController, transitionController, trackPageHead, trackSignal} = runInNewContext(
+  `${readFileSync('dist/extension/controller.js', 'utf8')}\n({initialController, transitionController, trackPageHead, trackSignal});`,
 );
 const context = {route: '/example/widget/pull/4573', pageUser: 'reviewer'};
 const available = {kind: 'available', label: 'Quick approve', sha: 'a'.repeat(40)};
@@ -164,4 +164,35 @@ test('a head revision re-reads the state, or defers until approval completes', (
   const done = step(deferred, {type: 'complete', token: write.operation, view: available});
   assert.equal(done.phase, 'reading');
   assert.equal(done.headRevision, 1);
+});
+
+test('a signal seeds on first sight and counts only changes to a value already seen', () => {
+  const route = '/example/widget/pull/4573';
+  const rendering = trackSignal(undefined, route, undefined);
+  const seeded = trackSignal(rendering, route, 'Submit reviewReview');
+  assert.equal(seeded.revision, 0, 'the first rendered value seeds the tracker');
+  assert.equal(trackSignal(seeded, route, 'Submit reviewReview').revision, 0);
+  const counted = trackSignal(seeded, route, 'Submit reviewReview1 (1)');
+  assert.equal(counted.revision, 1);
+  const remounting = trackSignal(counted, route, undefined);
+  assert.equal(remounting.revision, 1, 'a missing value keeps the last one');
+  assert.equal(trackSignal(remounting, route, 'Submit reviewReview1 (1)').revision, 1);
+  assert.equal(trackSignal(remounting, route, 'Submit reviewReview').revision, 2);
+  assert.equal(trackSignal(counted, '/example/widget/pull/23', 'Submit review').revision, 0);
+});
+
+test('a review control revision re-reads the state, or defers until approval completes', () => {
+  const state = ready();
+  const observe = (current, reviewRevision) =>
+    step(current, {type: 'observe', context, pageState: 'open', reviewRevision});
+  const seeded = observe(state, 0);
+  const seededRead = step(seeded, {type: 'complete', token: seeded.operation, view: available});
+  assert.equal(observe(seededRead, 0), seededRead);
+  assert.equal(observe(seededRead, undefined), seededRead);
+  const next = observe(seededRead, 1);
+  assert.equal(next.phase, 'reading');
+  assert.equal(next.reviewRevision, 1);
+  const deferred = observe(step(seededRead, {type: 'approve'}), 1);
+  assert.equal(deferred.phase, 'approving');
+  assert.equal(deferred.deferredRefresh, true);
 });

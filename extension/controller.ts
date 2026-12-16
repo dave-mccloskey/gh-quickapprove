@@ -23,7 +23,7 @@ interface ControllerBase {
   epoch: number;
   sequence: number;
   pageState: string;
-  pendingCommentCount?: number;
+  reviewRevision?: number;
   headRevision?: number;
   view: ControllerView;
 }
@@ -54,7 +54,7 @@ type ControllerEvent = {now: number} & (
       type: 'observe';
       context: ControllerContext | null;
       pageState: string;
-      pendingCommentCount?: number;
+      reviewRevision?: number;
       headRevision?: number;
     }
   | {type: 'reset'}
@@ -80,7 +80,28 @@ interface HeadTracker {
   refreshVisible: boolean;
 }
 
-/* exported initialController, transitionController, trackPageHead */
+/** An opaque value GitHub re-renders in place, such as a button's text. */
+interface SignalTracker {
+  route: string;
+  revision: number;
+  value?: string;
+}
+
+/* exported initialController, transitionController, trackPageHead, trackSignal */
+/**
+ * Advances the revision when a value already seen on this route changes. The first value seeds
+ * the tracker, and a missing value keeps the last one, so rendering and remounts never count.
+ */
+function trackSignal(
+  tracker: SignalTracker | undefined,
+  route: string,
+  value: string | undefined,
+): SignalTracker {
+  if (!tracker || tracker.route !== route) return {route, revision: 0, value};
+  const changed = Boolean(tracker.value && value && tracker.value !== value);
+  return {route, revision: tracker.revision + (changed ? 1 : 0), value: value ?? tracker.value};
+}
+
 /**
  * Advances the revision when GitHub live-updates a PR to a new head or base. Values seed on
  * first sight, so progressive rendering, and commits re-rendered by scrolling, never count.
@@ -137,7 +158,7 @@ function transitionController(state: ControllerState, event: ControllerEvent): C
     return {
       epoch: base.epoch,
       pageState: base.pageState,
-      pendingCommentCount: base.pendingCommentCount,
+      reviewRevision: base.reviewRevision,
       headRevision: base.headRevision,
       view: base.view,
       phase: 'reading',
@@ -161,22 +182,22 @@ function transitionController(state: ControllerState, event: ControllerEvent): C
           epoch: state.epoch + 1,
           sequence: state.sequence + 1,
           pageState: event.pageState,
-          pendingCommentCount: event.pendingCommentCount,
+          reviewRevision: event.reviewRevision,
           headRevision: event.headRevision,
         };
         return event.context ? read(event.context, base) : base;
       }
       const pageState = event.pageState || state.pageState;
-      const pendingCommentCount = event.pendingCommentCount ?? state.pendingCommentCount;
+      const reviewRevision = event.reviewRevision ?? state.reviewRevision;
       const headRevision = event.headRevision ?? state.headRevision;
       if (
         !state.context ||
         (pageState === state.pageState &&
-          pendingCommentCount === state.pendingCommentCount &&
+          reviewRevision === state.reviewRevision &&
           headRevision === state.headRevision)
       )
         return state;
-      const observed = {pageState, pendingCommentCount, headRevision};
+      const observed = {pageState, reviewRevision, headRevision};
       if (state.phase === 'approving') return {...state, ...observed, deferredRefresh: true};
       return read(state.context, {...state, ...observed});
     }
@@ -201,7 +222,7 @@ function transitionController(state: ControllerState, event: ControllerEvent): C
         epoch: state.epoch,
         sequence,
         pageState: state.pageState,
-        pendingCommentCount: state.pendingCommentCount,
+        reviewRevision: state.reviewRevision,
         headRevision: state.headRevision,
         view: state.view,
         phase: 'approving',
@@ -226,7 +247,7 @@ function transitionController(state: ControllerState, event: ControllerEvent): C
         epoch: state.epoch,
         sequence: state.sequence,
         pageState: state.pageState,
-        pendingCommentCount: state.pendingCommentCount,
+        reviewRevision: state.reviewRevision,
         headRevision: state.headRevision,
         view: event.view,
       };

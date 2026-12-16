@@ -75,7 +75,11 @@ async function launchContext({viewport = {width: 1440, height: 900}, deviceScale
         (review) =>
           review.author?.databaseId === server.user.databaseId && review.state === 'PENDING',
       );
-      body = body.replace('Submit review ▾', pending ? 'Submit review 1 ▾' : 'Submit review ▾');
+      if (pending)
+        body = body.replace(
+          '<span class="submitTextShort" hidden>Review</span>',
+          '$&<span class="CounterLabel">1</span><span class="VisuallyHidden"> (1)</span>',
+        );
       const state = pending ? '1 pending comment' : 'Review submitted';
       body = body.replace(
         '<main>',
@@ -1137,11 +1141,16 @@ test('the button follows GitHub’s pending comment count in the current tab', a
   server.reviews = [
     {id: 'PRR_pending', fullDatabaseId: '51', author: server.user, state: 'PENDING'},
   ];
+  // GitHub's markup: a hidden short label abuts the full one, then the count badge.
   await nativeReview.evaluate((button) => {
     const count = document.createElement('span');
+    count.className = 'CounterLabel';
     count.textContent = '1';
     count.dataset.testid = 'pending-count';
-    button.replaceChildren('Submit review', count, ' ▾');
+    const announced = document.createElement('span');
+    announced.className = 'VisuallyHidden';
+    announced.textContent = ' (1)';
+    button.querySelector('.submitTextShort').after(count, announced);
   });
   const locked = page.getByRole('button', {name: 'Finish your pending review in GitHub'});
   await expect(locked).toBeVisible({timeout: 1500});
@@ -1152,8 +1161,19 @@ test('the button follows GitHub’s pending comment count in the current tab', a
   });
   await expect.poll(() => server.readRequests).toBeGreaterThan(readsBefore);
 
+  // Re-rendering the same text is not a change.
+  const readsAfterCount = server.readRequests;
+  await nativeReview.evaluate((button) =>
+    button.replaceChildren(...[...button.childNodes].map((node) => node.cloneNode(true))),
+  );
+  await page.waitForTimeout(300);
+  expect(server.readRequests).toBe(readsAfterCount);
+
   server.reviews = [];
-  await nativeReview.getByTestId('pending-count').evaluate((count) => count.remove());
+  await nativeReview.locator('.CounterLabel').evaluate((count) => {
+    count.nextElementSibling.remove();
+    count.remove();
+  });
   await expect(quickApprove).toBeVisible({timeout: 1500});
   expect(server.posts).toHaveLength(0);
 });
@@ -1797,12 +1817,13 @@ for (const [choice, label] of [
     await settings.getByRole('radio', {name: choice}).check();
     await expect(settings.locator('#review-preference-status')).toHaveText('Preference saved.');
     const page = await prPage();
-    await expect(page.getByTestId('review-button')).toHaveText('Submit review 1 ▾');
+    const nativeCount = page.getByTestId('review-button').locator('.CounterLabel');
+    await expect(nativeCount).toHaveText('1');
     await expect(page.getByTestId('native-review-state')).toHaveText('1 pending comment');
     await page.evaluate(() => window.scrollTo(0, 500));
     await page.getByRole('button', {name: label, exact: true}).click();
     await expect.poll(() => server.posts.length).toBe(1);
-    await expect(page.getByTestId('review-button')).toHaveText('Submit review ▾');
+    await expect(nativeCount).toHaveCount(0);
     await expect(page.getByTestId('native-review-state')).toHaveText('Review submitted');
     await expect.poll(() => page.evaluate(() => scrollY)).toBe(500);
     expect(server.posts).toHaveLength(1);
