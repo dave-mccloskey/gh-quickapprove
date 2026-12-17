@@ -214,6 +214,31 @@ async function prPage() {
   return page;
 }
 
+test('stalled stack navigation across tabs leaves room for approval checks', async () => {
+  await connect();
+  const pages = await Promise.all(Array.from({length: 5}, () => context.newPage()));
+  let release;
+  server.stackGate = new Promise((resolve) => {
+    release = resolve;
+  });
+  try {
+    await Promise.all(
+      pages.map(async (page, index) => {
+        await page.goto(`https://github.com/example/widget/pull/${23 + index}`);
+        await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeEnabled({
+          timeout: 3500,
+        });
+        await expect(page.getByRole('link', {name: 'Checking stack…'})).toHaveCount(2);
+      }),
+    );
+  } finally {
+    release();
+  }
+  for (const page of pages) {
+    await expect(page.getByRole('link', {name: 'No stack for this PR'})).toHaveCount(2);
+  }
+});
+
 test('PR tabs share four read tickets and queued tabs finish when tickets return', async () => {
   const settings = await connect();
   await settings.evaluate(() => chrome.storage.local.set({stackEnabled: false}));

@@ -123,9 +123,7 @@ export function createApi(
         if (result.errors?.length) {
           const types = result.errors.map((error) => error.type);
           if (types.includes('RATE_LIMITED')) observeLimit(response, true);
-          const status = ['approve', 'submitReview'].includes(endpoint)
-            ? undefined
-            : graphErrorStatus(types);
+          const status = mutation ? undefined : graphErrorStatus(types);
           throw new GitHubError(status, types.includes('RATE_LIMITED'));
         }
         if (!result.data) throw new Error('Missing GitHub data');
@@ -159,7 +157,7 @@ export function createApi(
       checkLimit();
       const deadline = AbortSignal.timeout(timing.apiRequestMs);
       const queued = performance.now();
-      const release = await acquire(deadline);
+      const release = await acquire(deadline, 'stack');
       const endpoint = 'stack';
       const spanId = crypto.randomUUID();
       const fields = {endpoint, spanId, traceId};
