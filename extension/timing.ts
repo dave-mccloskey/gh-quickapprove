@@ -8,6 +8,8 @@ export const timing = {
   notificationMs: 1500,
   metadataMs: 1500,
   apiRequestMs: 15_000,
+  readBodyRetryMs: 1000,
+  readBackoffMs: 250,
   optionsRequestMs: 10_000,
   reportUrlLifetimeMs: 30_000,
 };

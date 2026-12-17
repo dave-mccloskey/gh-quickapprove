@@ -1,3 +1,4 @@
+import {createReadQueue} from './read-queue.js';
 import {timing} from './timing.js';
 import type {GitHubApi, GitHubUser, PrTarget, Review} from './model.js';
 import {diagnosticErrorFields, emitDiagnostic} from './diagnostics.js';
@@ -8,6 +9,25 @@ export function createApi(
   fetcher: typeof fetch = (...args) => fetch(...args),
   trace?: DiagnosticTrace,
 ): GitHubApi {
+  const acquire = createReadQueue();
+  let limitedUntil = 0;
+
+  function checkLimit() {
+    if (Date.now() < limitedUntil) throw new GitHubError(429, true);
+  }
+
+  function observeLimit(response: Response, limited = false) {
+    const retry = numericHeader(response, 'retry-after');
+    const exhausted = numericHeader(response, 'x-ratelimit-remaining') === 0;
+    if (!limited && response.status !== 429 && !exhausted && retry === undefined) return;
+    const reset = exhausted ? numericHeader(response, 'x-ratelimit-reset') : undefined;
+    limitedUntil = Math.max(
+      limitedUntil,
+      (reset ?? 0) * 1000,
+      Date.now() + (retry ?? (reset === undefined ? 60 : 0)) * 1000,
+    );
+  }
+
   async function request<T>(
     query: string,
     variables: object,
@@ -16,78 +36,137 @@ export function createApi(
     traceId?: string,
     page?: number,
   ): Promise<T> {
-    const spanId = crypto.randomUUID();
-    const start = performance.now();
-    emitDiagnostic(trace, 'api.begin', {spanId, traceId, endpoint, page});
-    try {
-      const response = await fetcher('https://api.github.com/graphql', {
-        method: 'POST',
-        headers: {
-          Accept: 'application/vnd.github+json',
-          Authorization: `Bearer ${token}`,
-          'X-GitHub-Api-Version': '2022-11-28',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({query, variables, operationName: operationNames[endpoint]}),
-        credentials: 'omit',
-        redirect: 'error',
-        cache: 'no-store',
-        signal: AbortSignal.timeout(timing.apiRequestMs),
-      });
-      emitDiagnostic(trace, 'api.headers', {
-        spanId,
-        traceId,
-        endpoint,
-        status: response.status,
-        durationMs: performance.now() - start,
-        rateRemaining: numericHeader(response, 'x-ratelimit-remaining'),
-        retryAfterSeconds: numericHeader(response, 'retry-after'),
-      });
-      if (!response.ok) {
-        throw new GitHubError(
-          response.status,
-          response.status === 429 ||
-            response.headers.get('x-ratelimit-remaining') === '0' ||
-            response.headers.has('retry-after'),
-        );
+    const deadline = AbortSignal.timeout(timing.apiRequestMs);
+    checkLimit();
+    const mutation = endpoint === 'approve' || endpoint === 'submitReview';
+    for (let attempt = 0; ; attempt++) {
+      const queued = performance.now();
+      // The service already validated the page for a mutation. Dispatch immediately.
+      const release = mutation ? undefined : await acquire(deadline);
+      try {
+        deadline.throwIfAborted();
+        checkLimit();
+        return await send(attempt, performance.now() - queued);
+      } catch (error) {
+        if (!(error instanceof StalledBody)) throw error;
+      } finally {
+        release?.();
       }
-      const result: GraphResponse<T> = await response.json();
-      // A mutation can succeed partially; its errors cannot establish a definite rejection.
-      if (result.errors?.length) {
-        const types = result.errors.map((error) => error.type);
-        const status = ['approve', 'submitReview'].includes(endpoint)
-          ? undefined
-          : graphErrorStatus(types);
-        throw new GitHubError(status, types.includes('RATE_LIMITED'));
+      checkLimit();
+      const delay = timing.readBackoffMs * 2 ** attempt * (1 + Math.random() / 4);
+      await pause(delay, deadline);
+    }
+
+    async function send(attempt: number, waitMs: number): Promise<T> {
+      const retryable = attempt < 2 && (endpoint === 'pull' || endpoint === 'reviews');
+      const read = retryable ? new AbortController() : undefined;
+      const expire = () => read?.abort(deadline.reason);
+      if (read) deadline.addEventListener('abort', expire);
+      let bodyTimer: number | undefined;
+      let stalled = false;
+      const spanId = crypto.randomUUID();
+      const start = performance.now();
+      emitDiagnostic(trace, 'api.begin', {
+        spanId,
+        traceId,
+        endpoint,
+        page,
+        waitMs,
+        count: attempt + 1,
+      });
+      try {
+        const response = await fetcher('https://api.github.com/graphql', {
+          method: 'POST',
+          headers: {
+            Accept: 'application/vnd.github+json',
+            Authorization: `Bearer ${token}`,
+            'X-GitHub-Api-Version': '2022-11-28',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({query, variables, operationName: operationNames[endpoint]}),
+          credentials: 'omit',
+          redirect: 'error',
+          cache: 'no-store',
+          signal: read?.signal ?? deadline,
+        });
+        observeLimit(response);
+        emitDiagnostic(trace, 'api.headers', {
+          spanId,
+          traceId,
+          endpoint,
+          status: response.status,
+          durationMs: performance.now() - start,
+          rateRemaining: numericHeader(response, 'x-ratelimit-remaining'),
+          retryAfterSeconds: numericHeader(response, 'retry-after'),
+        });
+        if (!response.ok) {
+          throw new GitHubError(
+            response.status,
+            response.status === 429 ||
+              response.headers.get('x-ratelimit-remaining') === '0' ||
+              response.headers.has('retry-after'),
+          );
+        }
+        // A successful response can hang after headers. Restart only metadata reads,
+        // within the original deadline. Never replay a review mutation.
+        if (read) {
+          bodyTimer = setTimeout(
+            () => {
+              stalled = true;
+              read.abort(new DOMException('Stalled GitHub response body', 'TimeoutError'));
+            },
+            timing.readBodyRetryMs * 2 ** attempt,
+          );
+        }
+        const result: GraphResponse<T> = await response.json();
+        // A mutation can succeed partially; its errors cannot establish a definite rejection.
+        if (result.errors?.length) {
+          const types = result.errors.map((error) => error.type);
+          if (types.includes('RATE_LIMITED')) observeLimit(response, true);
+          const status = ['approve', 'submitReview'].includes(endpoint)
+            ? undefined
+            : graphErrorStatus(types);
+          throw new GitHubError(status, types.includes('RATE_LIMITED'));
+        }
+        if (!result.data) throw new Error('Missing GitHub data');
+        emitDiagnostic(trace, 'api.end', {
+          spanId,
+          traceId,
+          endpoint,
+          outcome: 'ok',
+          durationMs: performance.now() - start,
+        });
+        return result.data;
+      } catch (error) {
+        emitDiagnostic(trace, 'api.end', {
+          spanId,
+          traceId,
+          endpoint,
+          outcome: 'error',
+          durationMs: performance.now() - start,
+          ...diagnosticErrorFields(error),
+        });
+        if (stalled && !deadline.aborted) throw new StalledBody();
+        throw error;
+      } finally {
+        clearTimeout(bodyTimer);
+        if (read) deadline.removeEventListener('abort', expire);
       }
-      if (!result.data) throw new Error('Missing GitHub data');
-      emitDiagnostic(trace, 'api.end', {
-        spanId,
-        traceId,
-        endpoint,
-        outcome: 'ok',
-        durationMs: performance.now() - start,
-      });
-      return result.data;
-    } catch (error) {
-      emitDiagnostic(trace, 'api.end', {
-        spanId,
-        traceId,
-        endpoint,
-        outcome: 'error',
-        durationMs: performance.now() - start,
-        ...diagnosticErrorFields(error),
-      });
-      throw error;
     }
   }
   return {
     stack: async (target, token, traceId) => {
+      checkLimit();
+      const deadline = AbortSignal.timeout(timing.apiRequestMs);
+      const queued = performance.now();
+      const release = await acquire(deadline);
       const endpoint = 'stack';
       const spanId = crypto.randomUUID();
       const fields = {endpoint, spanId, traceId};
-      emitDiagnostic(trace, 'api.begin', fields);
+      emitDiagnostic(trace, 'api.begin', {...fields, waitMs: performance.now() - queued});
       try {
+        deadline.throwIfAborted();
+        checkLimit();
         const path = `repos/${target.owner}/${target.repo}/stacks?pull_request=${target.number}`;
         const response = await fetcher(`https://api.github.com/${path}`, {
           headers: {
@@ -98,8 +177,9 @@ export function createApi(
           credentials: 'omit',
           redirect: 'error',
           cache: 'no-store',
-          signal: AbortSignal.timeout(timing.apiRequestMs),
+          signal: deadline,
         });
+        observeLimit(response);
         emitDiagnostic(trace, 'api.headers', {...fields, status: response.status});
         if (!response.ok) throw new GitHubError(response.status, response.status === 429);
         const stacks = await response.json();
@@ -133,6 +213,8 @@ export function createApi(
           ...diagnosticErrorFields(error),
         });
         throw error;
+      } finally {
+        release();
       }
     },
     submitReview: async (reviewId, action, token, traceId) => {
@@ -225,6 +307,23 @@ export function createApi(
       return {id: databaseId(review.fullDatabaseId), state: review.state};
     },
   };
+}
+
+class StalledBody extends Error {}
+
+function pause(ms: number, deadline: AbortSignal) {
+  deadline.throwIfAborted();
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      deadline.removeEventListener('abort', cancel);
+      resolve();
+    }, ms);
+    function cancel() {
+      clearTimeout(timer);
+      reject(deadline.reason);
+    }
+    deadline.addEventListener('abort', cancel, {once: true});
+  });
 }
 
 function numericHeader(response: Response, name: string) {

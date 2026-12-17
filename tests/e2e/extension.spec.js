@@ -214,6 +214,64 @@ async function prPage() {
   return page;
 }
 
+test('PR tabs share four read tickets and queued tabs finish when tickets return', async () => {
+  const settings = await connect();
+  await settings.evaluate(() => chrome.storage.local.set({stackEnabled: false}));
+  const pages = await Promise.all(Array.from({length: 6}, () => context.newPage()));
+  let release;
+  server.readGate = new Promise((resolve) => {
+    release = resolve;
+  });
+  try {
+    await Promise.all(
+      pages.map(async (page, index) => {
+        await page.goto(`https://github.com/example/widget/pull/${23 + index}`);
+        await expect(page.locator('[data-quickapprove-root] button')).toHaveAttribute(
+          'data-state',
+          'loading',
+        );
+      }),
+    );
+    await expect.poll(() => server.readRequests).toBe(4);
+  } finally {
+    release();
+  }
+  for (const page of pages) {
+    await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeEnabled();
+  }
+  expect(server.readRequests).toBe(12);
+});
+
+for (const operation of ['QuickApprovePull', 'QuickApproveReviews']) {
+  test(`page load recovers from a stalled ${operation} body`, async () => {
+    await connect();
+    await context.serviceWorkers()[0].evaluate((operation) => {
+      const fetch = self.fetch.bind(self);
+      self.fetch = async (url, init) => {
+        const response = await fetch(url, init);
+        if (!init?.body || JSON.parse(init.body).operationName !== operation) return response;
+        self.fetch = fetch;
+        // Headers arrived, but the body stays pending until the request is aborted.
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              init.signal.addEventListener('abort', () => controller.error(init.signal.reason));
+            },
+          }),
+        );
+      };
+    }, operation);
+    const page = await prPage();
+    await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeVisible({
+      timeout: 3000,
+    });
+    expect(server.requests.filter((request) => request.operationName === operation)).toHaveLength(
+      2,
+    );
+    expect(server.posts).toHaveLength(0);
+  });
+}
+
 test('a changed PR head can refresh approval status without reloading the page', async () => {
   await connect();
   const page = await prPage();

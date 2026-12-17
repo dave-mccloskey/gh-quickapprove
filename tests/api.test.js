@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createApi} from '../dist/extension/api.js';
+import {timing} from '../dist/extension/timing.js';
 const target = {owner: 'acme', repo: 'widget', number: 23};
 const sha = 'a'.repeat(40);
 const review = {
@@ -206,6 +207,28 @@ test('diagnostics distinguish response headers from a stalled JSON body without 
     assert.equal(JSON.stringify(events).includes(value), false);
 });
 
+test('slow approval and submission bodies keep waiting without replaying mutations', async (t) => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const operations = [];
+  const api = createApi(async (_, {body, signal}) => {
+    const {operationName} = JSON.parse(body);
+    operations.push(operationName);
+    const field =
+      operationName === 'QuickApproveApprove' ? 'addPullRequestReview' : 'submitPullRequestReview';
+    const result = response({[field]: {pullRequestReview: review}});
+    const json = result.json.bind(result);
+    result.json = () => {
+      t.mock.timers.tick(timing.readBodyRetryMs + 1);
+      assert.equal(signal.aborted, false);
+      return json();
+    };
+    return result;
+  });
+  await api.approve('PR_test', sha, 'fake-token');
+  await api.submitReview('R_test', 'approve', 'fake-token');
+  assert.deepEqual(operations, ['QuickApproveApprove', 'QuickApproveSubmitReview']);
+});
+
 test('a broken diagnostic hook cannot break API reads or approvals', async () => {
   const api = createApi(
     async () => response({addPullRequestReview: {pullRequestReview: review}}),
@@ -292,4 +315,53 @@ test('stack neighbors follow GitHub stack order and preserve merge status', asyn
     up: {number: 19, merged: false},
     down: {number: 37, merged: true},
   });
+});
+
+test('stalled bodies back off exponentially and stop after two retries', async (t) => {
+  t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 10000});
+  t.mock.method(Math, 'random', () => 0);
+  const starts = [];
+  const api = createApi(async (_, {signal}) => {
+    starts.push(Date.now());
+    return new Response(
+      new ReadableStream({
+        start(controller) {
+          signal.addEventListener('abort', () => controller.error(signal.reason));
+        },
+      }),
+    );
+  });
+  const deadline = new AbortController();
+  t.mock.method(AbortSignal, 'timeout', () => deadline.signal);
+  const result = assert.rejects(api.pull(target, 'token'), {name: 'TimeoutError'});
+  const tick = async (ms) => {
+    t.mock.timers.tick(ms);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  await tick(0);
+  await tick(1000);
+  await tick(250);
+  await tick(2000);
+  await tick(500);
+  await tick(4000);
+  await tick(1000);
+  assert.deepEqual(starts, [10000, 11250, 13750]);
+  deadline.abort(new DOMException('Deadline', 'TimeoutError'));
+  await result;
+});
+
+test('a GitHub cooldown blocks requests across tabs until Retry-After expires', async (t) => {
+  t.mock.timers.enable({apis: ['Date'], now: 10000});
+  let calls = 0;
+  const api = createApi(async () => {
+    if (++calls === 1) return new Response(null, {status: 429, headers: {'retry-after': '2'}});
+    return Response.json([]);
+  });
+  await assert.rejects(api.pull(target, 'token'), {rateLimited: true});
+  t.mock.timers.tick(1999);
+  await assert.rejects(api.stack({...target, number: 42}, 'token'), {rateLimited: true});
+  assert.equal(calls, 1);
+  t.mock.timers.tick(1);
+  assert.equal(await api.stack(target, 'token'), null);
+  assert.equal(calls, 2);
 });
