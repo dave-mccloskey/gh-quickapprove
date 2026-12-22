@@ -332,7 +332,12 @@ test('stalled bodies back off exponentially and stop after two retries', async (
     );
   });
   const deadline = new AbortController();
-  t.mock.method(AbortSignal, 'timeout', () => deadline.signal);
+  t.mock.method(AbortSignal, 'timeout', (ms) => {
+    if (ms === timing.apiRequestMs) return deadline.signal;
+    const timer = new AbortController();
+    setTimeout(() => timer.abort(new DOMException('Elapsed', 'TimeoutError')), ms);
+    return timer.signal;
+  });
   const result = assert.rejects(api.pull(target, 'token'), {name: 'TimeoutError'});
   const tick = async (ms) => {
     t.mock.timers.tick(ms);

@@ -39,6 +39,7 @@ export function createApi(
     const deadline = AbortSignal.timeout(timing.apiRequestMs);
     checkLimit();
     const mutation = endpoint === 'approve' || endpoint === 'submitReview';
+    const metadataRead = endpoint === 'pull' || endpoint === 'reviews';
     for (let attempt = 0; ; attempt++) {
       const queued = performance.now();
       // The service already validated the page for a mutation. Dispatch immediately.
@@ -58,12 +59,12 @@ export function createApi(
     }
 
     async function send(attempt: number, waitMs: number): Promise<T> {
-      const retryable = attempt < 2 && (endpoint === 'pull' || endpoint === 'reviews');
-      const read = retryable ? new AbortController() : undefined;
+      const read = metadataRead && attempt < 2 ? new AbortController() : undefined;
+      const signal = read?.signal ?? deadline;
+      let bodyDeadline: AbortSignal | undefined;
       const expire = () => read?.abort(deadline.reason);
+      const stall = () => read?.abort(bodyDeadline?.reason);
       if (read) deadline.addEventListener('abort', expire);
-      let bodyTimer: number | undefined;
-      let stalled = false;
       const spanId = crypto.randomUUID();
       const start = performance.now();
       emitDiagnostic(trace, 'api.begin', {
@@ -87,7 +88,7 @@ export function createApi(
           credentials: 'omit',
           redirect: 'error',
           cache: 'no-store',
-          signal: read?.signal ?? deadline,
+          signal,
         });
         observeLimit(response);
         emitDiagnostic(trace, 'api.headers', {
@@ -107,18 +108,14 @@ export function createApi(
               response.headers.has('retry-after'),
           );
         }
-        // A successful response can hang after headers. Restart only metadata reads,
-        // within the original deadline. Never replay a review mutation.
+        // Bound the body read independently of how long fetch takes to cancel it.
         if (read) {
-          bodyTimer = setTimeout(
-            () => {
-              stalled = true;
-              read.abort(new DOMException('Stalled GitHub response body', 'TimeoutError'));
-            },
-            timing.readBodyRetryMs * 2 ** attempt,
-          );
+          bodyDeadline = AbortSignal.timeout(timing.readBodyRetryMs * 2 ** attempt);
+          bodyDeadline.addEventListener('abort', stall);
         }
-        const result: GraphResponse<T> = await response.json();
+        const result: GraphResponse<T> = metadataRead
+          ? await readJson(response, signal)
+          : await response.json();
         // A mutation can succeed partially; its errors cannot establish a definite rejection.
         if (result.errors?.length) {
           const types = result.errors.map((error) => error.type);
@@ -144,11 +141,12 @@ export function createApi(
           durationMs: performance.now() - start,
           ...diagnosticErrorFields(error),
         });
-        if (stalled && !deadline.aborted) throw new StalledBody();
+        if (bodyDeadline?.aborted && error === bodyDeadline.reason && !deadline.aborted)
+          throw new StalledBody();
         throw error;
       } finally {
-        clearTimeout(bodyTimer);
         if (read) deadline.removeEventListener('abort', expire);
+        bodyDeadline?.removeEventListener('abort', stall);
       }
     }
   }
@@ -309,18 +307,30 @@ export function createApi(
 
 class StalledBody extends Error {}
 
+function readJson<T>(response: Response, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const cancel = () => reject(signal.reason);
+    signal.addEventListener('abort', cancel, {once: true});
+    void response
+      .json()
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener('abort', cancel));
+  });
+}
+
 function pause(ms: number, deadline: AbortSignal) {
   deadline.throwIfAborted();
+  const elapsed = AbortSignal.timeout(Math.ceil(ms));
   return new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      deadline.removeEventListener('abort', cancel);
-      resolve();
-    }, ms);
-    function cancel() {
-      clearTimeout(timer);
-      reject(deadline.reason);
+    function resume() {
+      deadline.removeEventListener('abort', resume);
+      elapsed.removeEventListener('abort', resume);
+      if (deadline.aborted) reject(deadline.reason);
+      else resolve();
     }
-    deadline.addEventListener('abort', cancel, {once: true});
+    deadline.addEventListener('abort', resume);
+    elapsed.addEventListener('abort', resume);
   });
 }
 
