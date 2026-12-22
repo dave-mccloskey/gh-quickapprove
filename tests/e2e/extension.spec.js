@@ -297,6 +297,45 @@ for (const operation of ['QuickApprovePull', 'QuickApproveReviews']) {
   });
 }
 
+test('approval status recovers when a response body and worker timers are delayed', async () => {
+  const {timing} = await import('../../dist/extension/timing.js');
+  await context.serviceWorkers()[0].evaluate(async ({readBodyRetryMs, readBackoffMs}) => {
+    await chrome.storage.local.set({
+      credential: {
+        token: 'fake-test-token',
+        user: {id: 7, login: 'reviewer'},
+        generation: crypto.randomUUID(),
+        invalid: false,
+      },
+    });
+    const setTimeout = self.setTimeout.bind(self);
+    self.setTimeout = (callback, delay, ...args) => {
+      if (delay === readBodyRetryMs || (delay >= readBackoffMs && delay <= readBackoffMs * 1.25))
+        delay += 5000;
+      return setTimeout(callback, delay, ...args);
+    };
+
+    const fetch = self.fetch.bind(self);
+    self.fetch = async (url, init) => {
+      const response = await fetch(url, init);
+      if (!init?.body || JSON.parse(init.body).operationName !== 'QuickApprovePull')
+        return response;
+      self.fetch = fetch;
+      // Headers arrive, but the body reader does not settle when fetch is aborted.
+      return new Response(new ReadableStream());
+    };
+  }, timing);
+
+  const page = await prPage();
+  await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeEnabled({
+    timeout: 3500,
+  });
+  expect(
+    server.requests.filter((request) => request.operationName === 'QuickApprovePull'),
+  ).toHaveLength(2);
+  expect(server.posts).toHaveLength(0);
+});
+
 test('a changed PR head can refresh approval status without reloading the page', async () => {
   await connect();
   const page = await prPage();
