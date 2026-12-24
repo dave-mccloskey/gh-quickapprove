@@ -57,6 +57,20 @@ test('diagnostics identify queue wait separately from execution without exposing
   assert.equal(JSON.stringify(events).includes('reviewer'), false);
 });
 
+test('a GitHub request timeout reports the timeout in the approval control', async () => {
+  const h = harness({
+    api: {
+      pull: async () => {
+        throw new DOMException('Timed out', 'TimeoutError');
+      },
+    },
+  });
+  await h.save();
+  const state = await h.state();
+  assert.equal(state.kind, 'error');
+  assert.equal(state.label, 'The GitHub request timed out. Try again');
+});
+
 function harness(overrides = {}) {
   const values = new Map();
   const writes = [];

@@ -36,7 +36,8 @@ export function createApi(
     traceId?: string,
     page?: number,
   ): Promise<T> {
-    const deadline = AbortSignal.timeout(timing.apiRequestMs);
+    let deadline = AbortSignal.timeout(timing.apiRequestMs);
+    let renewedDeadline = false;
     checkLimit();
     const mutation = endpoint === 'approve' || endpoint === 'submitReview';
     const metadataRead = endpoint === 'pull' || endpoint === 'reviews';
@@ -54,6 +55,13 @@ export function createApi(
         release?.();
       }
       checkLimit();
+      // If a stalled body outlasted the whole budget, give the retry a fresh
+      // deadline once. The attempt limit still applies across both budgets.
+      if (deadline.aborted) {
+        if (renewedDeadline) throw deadline.reason;
+        renewedDeadline = true;
+        deadline = AbortSignal.timeout(timing.apiRequestMs);
+      }
       const delay = timing.readBackoffMs * 2 ** attempt * (1 + Math.random() / 4);
       await pause(delay, deadline);
     }
@@ -141,7 +149,7 @@ export function createApi(
           durationMs: performance.now() - start,
           ...diagnosticErrorFields(error),
         });
-        if (bodyDeadline?.aborted && error === bodyDeadline.reason && !deadline.aborted)
+        if (bodyDeadline && (error === bodyDeadline.reason || error === deadline.reason))
           throw new StalledBody();
         throw error;
       } finally {

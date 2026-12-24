@@ -523,6 +523,8 @@ function errorState(error: unknown): ViewState {
     return {kind: 'invalid', label: 'GitHub token expired or invalid. Update token'};
   if (error instanceof Error && 'rateLimited' in error && error.rateLimited === true)
     return {kind: 'error', label: 'GitHub rate limit reached. Wait before retrying'};
+  if (error instanceof Error && error.name === 'TimeoutError')
+    return {kind: 'error', label: 'The GitHub request timed out. Try again'};
   if (statusOf(error) === 403 || statusOf(error) === 404)
     return {
       kind: 'access',
