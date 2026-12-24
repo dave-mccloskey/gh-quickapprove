@@ -336,6 +336,40 @@ test('approval status recovers when a response body and worker timers are delaye
   expect(server.posts).toHaveLength(0);
 });
 
+test('approval status retries when a stalled body exhausts the request deadline', async () => {
+  await connect();
+  await context.serviceWorkers()[0].evaluate(() => {
+    const fetch = self.fetch.bind(self);
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    const deadlines = [];
+    AbortSignal.timeout = (delay) => {
+      if (delay !== 5000) return timeout(delay);
+      const deadline = new AbortController();
+      deadlines.push(deadline);
+      return deadline.signal;
+    };
+    self.fetch = async (url, init) => {
+      const response = await fetch(url, init);
+      if (!init?.body || JSON.parse(init.body).operationName !== 'QuickApprovePull')
+        return response;
+      self.fetch = fetch;
+      AbortSignal.timeout = timeout;
+      // Let the request deadline fire while the body is still pending.
+      setTimeout(() => {
+        for (const deadline of deadlines)
+          deadline.abort(new DOMException('Timed out', 'TimeoutError'));
+      }, 0);
+      return new Response(new ReadableStream());
+    };
+  });
+  const page = await prPage();
+  await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeEnabled();
+  expect(
+    server.requests.filter((request) => request.operationName === 'QuickApprovePull'),
+  ).toHaveLength(2);
+  expect(server.posts).toHaveLength(0);
+});
+
 test('a changed PR head can refresh approval status without reloading the page', async () => {
   await connect();
   const page = await prPage();
