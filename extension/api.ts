@@ -149,8 +149,7 @@ export function createApi(
           durationMs: performance.now() - start,
           ...diagnosticErrorFields(error),
         });
-        if (bodyDeadline && (error === bodyDeadline.reason || error === deadline.reason))
-          throw new StalledBody();
+        if (bodyDeadline && signal.aborted && error === signal.reason) throw new StalledBody();
         throw error;
       } finally {
         if (read) deadline.removeEventListener('abort', expire);
