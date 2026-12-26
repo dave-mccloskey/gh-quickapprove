@@ -36,43 +36,40 @@ export function createApi(
     traceId?: string,
     page?: number,
   ): Promise<T> {
-    let deadline = AbortSignal.timeout(timing.apiRequestMs);
-    let renewedDeadline = false;
     checkLimit();
     const mutation = endpoint === 'approve' || endpoint === 'submitReview';
     const metadataRead = endpoint === 'pull' || endpoint === 'reviews';
-    for (let attempt = 0; ; attempt++) {
+    if (!metadataRead) return run(0, AbortSignal.timeout(timing.apiRequestMs));
+    return hedgeReads(run, (durationMs) => {
+      emitDiagnostic(trace, 'api.timer', {
+        endpoint,
+        traceId,
+        timerSource: 'deadline',
+        delayMs: timing.apiRequestMs,
+        durationMs,
+      });
+    });
+
+    async function run(attempt: number, signal: AbortSignal, hedge?: () => void): Promise<T> {
       const queued = performance.now();
-      // The service already validated the page for a mutation. Dispatch immediately.
-      const release = mutation ? undefined : await acquire(deadline);
+      // Mutations bypass the queue. Each concurrent read owns a separate ticket.
+      const release = mutation ? undefined : await acquire(signal);
       try {
-        deadline.throwIfAborted();
+        signal.throwIfAborted();
         checkLimit();
-        return await send(attempt, performance.now() - queued);
-      } catch (error) {
-        if (!(error instanceof StalledBody)) throw error;
+        return await send(attempt, performance.now() - queued, signal, hedge);
       } finally {
         release?.();
       }
-      checkLimit();
-      // If a stalled body outlasted the whole budget, give the retry a fresh
-      // deadline once. The attempt limit still applies across both budgets.
-      if (deadline.aborted) {
-        if (renewedDeadline) throw deadline.reason;
-        renewedDeadline = true;
-        deadline = AbortSignal.timeout(timing.apiRequestMs);
-      }
-      const delay = timing.readBackoffMs * 2 ** attempt * (1 + Math.random() / 4);
-      await pause(delay, deadline);
     }
 
-    async function send(attempt: number, waitMs: number): Promise<T> {
-      const read = metadataRead && attempt < 2 ? new AbortController() : undefined;
-      const signal = read?.signal ?? deadline;
-      let bodyDeadline: AbortSignal | undefined;
-      const expire = () => read?.abort(deadline.reason);
-      const stall = () => read?.abort(bodyDeadline?.reason);
-      if (read) deadline.addEventListener('abort', expire);
+    async function send(
+      attempt: number,
+      waitMs: number,
+      signal: AbortSignal,
+      hedge?: () => void,
+    ): Promise<T> {
+      let stopTimer: (() => void) | undefined;
       const spanId = crypto.randomUUID();
       const start = performance.now();
       emitDiagnostic(trace, 'api.begin', {
@@ -116,10 +113,12 @@ export function createApi(
               response.headers.has('retry-after'),
           );
         }
-        // Bound the body read independently of how long fetch takes to cancel it.
-        if (read) {
-          bodyDeadline = AbortSignal.timeout(timing.readBodyRetryMs * 2 ** attempt);
-          bodyDeadline.addEventListener('abort', stall);
+        if (hedge) {
+          const delay = Math.ceil(
+            (timing.readBodyRetryMs + timing.readBackoffMs * (1 + Math.random() / 4)) *
+              2 ** attempt,
+          );
+          stopTimer = scheduleHedge(delay, signal, hedge, trace, {spanId, traceId, endpoint});
         }
         const result: GraphResponse<T> = metadataRead
           ? await readJson(response, signal)
@@ -145,15 +144,14 @@ export function createApi(
           spanId,
           traceId,
           endpoint,
-          outcome: 'error',
+          outcome: signal.aborted && signal.reason.name === 'AbortError' ? 'superseded' : 'error',
           durationMs: performance.now() - start,
           ...diagnosticErrorFields(error),
         });
-        if (bodyDeadline && signal.aborted && error === signal.reason) throw new StalledBody();
+        if (stopTimer && signal.aborted && error === signal.reason) throw new StalledBody();
         throw error;
       } finally {
-        if (read) deadline.removeEventListener('abort', expire);
-        bodyDeadline?.removeEventListener('abort', stall);
+        stopTimer?.();
       }
     }
   }
@@ -312,7 +310,88 @@ export function createApi(
   };
 }
 
+// Only pull and review queries may overlap. Keep earlier reads eligible until
+// a successful response arrives, even when a newer attempt fails.
+async function hedgeReads<T>(
+  run: (attempt: number, signal: AbortSignal, hedge?: () => void) => Promise<T>,
+  onDeadline: (durationMs: number) => void,
+): Promise<T> {
+  let attempts = 0;
+  const limit = 3;
+  for (let round = 0; ; round++) {
+    const start = performance.now();
+    const deadline = AbortSignal.timeout(timing.apiRequestMs);
+    const pending = new Set<AbortController>();
+    function expire() {
+      onDeadline(performance.now() - start);
+      for (const controller of pending) controller.abort(deadline.reason);
+    }
+    deadline.addEventListener('abort', expire, {once: true});
+    let stalled = false;
+    try {
+      return await new Promise<T>((resolve, reject) => {
+        function launch() {
+          if (deadline.aborted || attempts >= limit) return;
+          const controller = new AbortController();
+          pending.add(controller);
+          const attempt = attempts++;
+          run(attempt, controller.signal, attempts < limit ? launch : undefined).then(
+            (value) => {
+              pending.delete(controller);
+              resolve(value);
+            },
+            (error) => {
+              pending.delete(controller);
+              if (error instanceof StalledBody) stalled = true;
+              if (!pending.size) reject(error);
+            },
+          );
+        }
+        launch();
+      });
+    } catch (error) {
+      // Delayed worker timers can exhaust the budget before a hedge starts.
+      if (!deadline.aborted || !stalled || round || attempts >= limit)
+        throw deadline.aborted ? deadline.reason : error;
+    } finally {
+      deadline.removeEventListener('abort', expire);
+      for (const controller of pending) controller.abort();
+    }
+  }
+}
+
 class StalledBody extends Error {}
+
+function scheduleHedge(
+  delay: number,
+  signal: AbortSignal,
+  launch: () => void,
+  trace: DiagnosticTrace | undefined,
+  fields: Record<string, unknown>,
+) {
+  const start = performance.now();
+  const timer = AbortSignal.timeout(delay);
+  function record(source: string) {
+    emitDiagnostic(trace, 'api.timer', {
+      ...fields,
+      timerSource: source,
+      delayMs: delay,
+      durationMs: performance.now() - start,
+    });
+  }
+  // Compare ordinary worker scheduling with AbortSignal delivery on slow reads.
+  const probe = trace && setTimeout(() => record('worker'), delay);
+  function fire() {
+    if (signal.aborted) return;
+    record('hedge');
+    launch();
+  }
+  timer.addEventListener('abort', fire, {once: true});
+  return () => {
+    clearTimeout(probe);
+    timer.removeEventListener('abort', fire);
+  };
+}
 
 function readJson<T>(response: Response, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
@@ -323,21 +402,6 @@ function readJson<T>(response: Response, signal: AbortSignal): Promise<T> {
       .json()
       .then(resolve, reject)
       .finally(() => signal.removeEventListener('abort', cancel));
-  });
-}
-
-function pause(ms: number, deadline: AbortSignal) {
-  deadline.throwIfAborted();
-  const elapsed = AbortSignal.timeout(Math.ceil(ms));
-  return new Promise<void>((resolve, reject) => {
-    function resume() {
-      deadline.removeEventListener('abort', resume);
-      elapsed.removeEventListener('abort', resume);
-      if (deadline.aborted) reject(deadline.reason);
-      else resolve();
-    }
-    deadline.addEventListener('abort', resume);
-    elapsed.addEventListener('abort', resume);
   });
 }
 

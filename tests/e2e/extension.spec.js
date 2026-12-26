@@ -297,6 +297,44 @@ for (const operation of ['QuickApprovePull', 'QuickApproveReviews']) {
   });
 }
 
+test('a late original pull wins while its hedge is pending', async () => {
+  await connect();
+  const worker = context.serviceWorkers()[0];
+  await worker.evaluate(() => {
+    const fetch = self.fetch.bind(self);
+    let finishOriginal;
+    self.fetch = async (url, init) => {
+      const response = await fetch(url, init);
+      if (!init?.body || JSON.parse(init.body).operationName !== 'QuickApprovePull')
+        return response;
+      if (!finishOriginal) {
+        const bytes = await response.arrayBuffer();
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              finishOriginal = () => {
+                if (init.signal.aborted) return;
+                controller.enqueue(new Uint8Array(bytes));
+                controller.close();
+              };
+            },
+          }),
+        );
+      }
+      self.hedgeSignal = init.signal;
+      finishOriginal();
+      return new Response(new ReadableStream());
+    };
+  });
+  const page = await prPage();
+  await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeEnabled({
+    timeout: 3000,
+  });
+  expect(await worker.evaluate(() => self.hedgeSignal.aborted)).toBe(true);
+  expect(server.requests.filter((r) => r.operationName === 'QuickApprovePull')).toHaveLength(2);
+  expect(server.posts).toHaveLength(0);
+});
+
 test('approval status recovers when a response body and worker timers are delayed', async () => {
   const {timing} = await import('../../dist/extension/timing.js');
   await context.serviceWorkers()[0].evaluate(async ({readBodyRetryMs, readBackoffMs}) => {
@@ -310,7 +348,10 @@ test('approval status recovers when a response body and worker timers are delaye
     });
     const setTimeout = self.setTimeout.bind(self);
     self.setTimeout = (callback, delay, ...args) => {
-      if (delay === readBodyRetryMs || (delay >= readBackoffMs && delay <= readBackoffMs * 1.25))
+      if (
+        delay >= readBodyRetryMs + readBackoffMs &&
+        delay <= readBodyRetryMs + Math.ceil(readBackoffMs * 1.25)
+      )
         delay += 5000;
       return setTimeout(callback, delay, ...args);
     };

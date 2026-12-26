@@ -382,6 +382,7 @@ const EVENT_NAMES = [
   'message.rejected',
   'api.begin',
   'api.headers',
+  'api.timer',
   'api.end',
   'storage.begin',
   'storage.end',
@@ -411,6 +412,7 @@ const EVENT_NAMES = [
 ];
 const NUMBER_FIELDS = [
   'durationMs',
+  'delayMs',
   'waitMs',
   'count',
   'pending',
@@ -508,6 +510,7 @@ const CHOICE_FIELDS: Record<string, string[]> = {
   ],
   area: ['credential', 'attempt', 'access', 'preferences'],
   operation: ['get', 'set', 'remove'],
+  timerSource: ['worker', 'hedge', 'deadline'],
   outcome: ['ok', 'error', 'timeout', 'superseded', 'rejected', 'unavailable', 'interrupted'],
   reason: [
     'route',

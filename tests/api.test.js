@@ -370,3 +370,48 @@ test('a GitHub cooldown blocks requests across tabs until Retry-After expires', 
   assert.equal(await api.stack(target, 'token'), null);
   assert.equal(calls, 2);
 });
+
+test('a failed hedge leaves the original review read eligible and records timer delivery', async (t) => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  t.mock.method(Math, 'random', () => 0);
+  const trigger = new AbortController();
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, 'timeout', (ms) =>
+    ms === timing.apiRequestMs ? timeout(ms) : trigger.signal,
+  );
+  const events = [];
+  let original;
+  const api = createApi(
+    async (_, {signal}) => {
+      if (original) return new Response(null, {status: 503});
+      return new Response(
+        new ReadableStream({
+          start(body) {
+            original = {body, signal};
+          },
+        }),
+      );
+    },
+    (name, fields) => events.push({name, ...fields}),
+  );
+  const pending = api.reviews(target, 'token', 'reviewer');
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(1250);
+  trigger.abort();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(
+    events.filter((e) => e.name === 'api.timer').map((e) => [e.timerSource, e.delayMs]),
+    [
+      ['worker', 1250],
+      ['hedge', 1250],
+    ],
+  );
+  assert.equal(events.at(-1).outcome, 'error');
+  assert.equal(original.signal.aborted, false);
+  const reviews = {nodes: [], pageInfo: {hasNextPage: false, endCursor: null}};
+  original.body.enqueue(
+    new TextEncoder().encode(JSON.stringify({data: {repository: {pullRequest: {reviews}}}})),
+  );
+  original.body.close();
+  assert.deepEqual(await pending, []);
+});
