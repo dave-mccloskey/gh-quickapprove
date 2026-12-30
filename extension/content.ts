@@ -214,10 +214,7 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
               : 'route',
     );
     if (changed) {
-      if (next) {
-        updateStack('loading', 'Checking stack…');
-        void refreshStack();
-      }
+      if (next) void refreshStack();
       recordDiagnostic('ui.route', {
         reason: 'route',
         generation: controller.epoch,
@@ -378,6 +375,7 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
     controller = transitionController(controller, event);
     if (controller === previous) return Promise.resolve();
     if (controller.epoch !== previous.epoch) {
+      updateStack('loading', 'Checking stack…');
       closePanel();
       hideTooltip();
     }

@@ -2374,6 +2374,46 @@ test('approval keeps the stack links in place while refreshing the same PR', asy
   await expect(page.getByRole('link', {name: 'No stack for this PR'})).toHaveCount(2);
 });
 
+test('navigation clears stack destinations before the next frame', async () => {
+  await connect();
+  server.stackEntry = {
+    stack: {
+      entries: {
+        nodes: [
+          {pullRequest: {number: 23, merged: false}},
+          {pullRequest: {number: 47, merged: false}},
+        ],
+      },
+    },
+  };
+  const page = await prPage();
+  const up = page.getByRole('link', {name: 'Upstack to #47'});
+  await expect(up).toBeVisible();
+  expect(
+    await up.evaluate((link) => {
+      history.pushState({}, '', '/example/widget/pull/24');
+      return link.getAttribute('href');
+    }),
+  ).toBeNull();
+});
+
+test('a stalled visibility preference cannot block the approval button', async () => {
+  await connect();
+  const worker = context.serviceWorkers()[0];
+  await worker.evaluate(() => {
+    const get = chrome.storage.local.get.bind(chrome.storage.local);
+    const preference = new Promise((resolve) => {
+      self.hideStack = () => resolve({stackEnabled: false});
+    });
+    chrome.storage.local.get = (key) => (key === 'stackEnabled' ? preference : get(key));
+  });
+  const page = await prPage();
+  await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeEnabled();
+  await expect(page.getByRole('link', {name: 'Checking stack…'}).first()).toBeDisabled();
+  await worker.evaluate(() => self.hideStack());
+  await expect(page.locator('.qa-stack')).toBeHidden();
+});
+
 test('stack visibility defaults on, persists, and updates an open PR', async () => {
   const settings = await connect();
   const show = settings.getByRole('radio', {name: /^Show stack buttons/});
