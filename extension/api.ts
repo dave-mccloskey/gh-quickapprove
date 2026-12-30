@@ -1,6 +1,6 @@
 import {createReadQueue} from './read-queue.js';
 import {timing} from './timing.js';
-import type {GitHubApi, GitHubUser, PrTarget, Review} from './model.js';
+import type {PullRequest, GitHubApi, GitHubUser, PrTarget, Review} from './model.js';
 import {diagnosticErrorFields, emitDiagnostic} from './diagnostics.js';
 import type {DiagnosticTrace} from './diagnostics.js';
 
@@ -38,7 +38,7 @@ export function createApi(
   ): Promise<T> {
     checkLimit();
     const mutation = endpoint === 'approve' || endpoint === 'submitReview';
-    const metadataRead = endpoint === 'pull' || endpoint === 'reviews';
+    const metadataRead = endpoint === 'pull' || endpoint === 'snapshot';
     if (!metadataRead) return run(0, AbortSignal.timeout(timing.apiRequestMs));
     return hedgeReads(run, (durationMs) => {
       emitDiagnostic(trace, 'api.timer', {
@@ -245,38 +245,27 @@ export function createApi(
         'pull',
         traceId,
       );
-      const pr = data.repository?.pullRequest;
-      if (!pr) throw new GitHubError(404, false);
-      if (
-        !pr.id ||
-        !['OPEN', 'CLOSED', 'MERGED'].includes(pr.state) ||
-        typeof pr.merged !== 'boolean' ||
-        !/^[a-f\d]{40,64}$/i.test(pr.headRefOid)
-      )
-        throw new Error('Invalid GitHub pull request');
-      return {
-        id: databaseId(pr.fullDatabaseId),
-        nodeId: pr.id,
-        state: pr.state.toLowerCase(),
-        merged: pr.merged,
-        user: authorIdentity(pr.author),
-        head: {sha: pr.headRefOid},
-      };
+      return pullMetadata(data.repository?.pullRequest);
     },
-    reviews: async (target, token, author, traceId) => {
+    snapshot: async (target, token, author, traceId) => {
       if (!author) throw new Error('Missing GitHub review author');
+      let first: PullRequest | undefined;
       const reviews: Review[] = [];
       const cursors = new Set<string>();
       let cursor: string | null = null;
       for (let page = 1; page <= 1000; page++) {
-        const data: ReviewsData = await request<ReviewsData>(
-          reviewsQuery,
+        const data: SnapshotData = await request<SnapshotData>(
+          snapshotQuery,
           {...targetVariables(target), author, cursor},
           token,
-          'reviews',
+          'snapshot',
           traceId,
           page,
         );
+        const pr = pullMetadata(data.repository?.pullRequest);
+        first ??= pr;
+        if (first.id !== pr.id || first.head.sha !== pr.head.sha)
+          throw new Error('Pull request changed during review pagination');
         const connection = data.repository?.pullRequest?.reviews;
         if (!connection) throw new GitHubError(404, false);
         if (
@@ -285,7 +274,7 @@ export function createApi(
         )
           throw new Error('Invalid GitHub review list');
         reviews.push(...connection.nodes.map((review) => reviewMetadata(review)));
-        if (!connection.pageInfo.hasNextPage) return reviews;
+        if (!connection.pageInfo.hasNextPage) return {pr, reviews};
         const next = connection.pageInfo.endCursor;
         if (typeof next !== 'string' || !next || cursors.has(next))
           throw new Error('Invalid GitHub review cursor');
@@ -433,6 +422,25 @@ function authorIdentity(author: {databaseId?: number | null} | null): GitHubUser
   return {id: author?.databaseId == null ? 0 : databaseId(author.databaseId), login: ''};
 }
 
+function pullMetadata(pr: GraphPull | null | undefined): PullRequest {
+  if (!pr) throw new GitHubError(404, false);
+  if (
+    !pr.id ||
+    !['OPEN', 'CLOSED', 'MERGED'].includes(pr.state) ||
+    typeof pr.merged !== 'boolean' ||
+    !/^[a-f\d]{40,64}$/i.test(pr.headRefOid)
+  )
+    throw new Error('Invalid GitHub pull request');
+  return {
+    id: databaseId(pr.fullDatabaseId),
+    nodeId: pr.id,
+    state: pr.state.toLowerCase(),
+    merged: pr.merged,
+    user: authorIdentity(pr.author),
+    head: {sha: pr.headRefOid},
+  };
+}
+
 function reviewMetadata(review: GraphReview | null | undefined): Review {
   if (!review || typeof review.state !== 'string') throw new Error('Invalid GitHub review');
   return {
@@ -482,14 +490,16 @@ interface GraphReview {
   author: {databaseId?: number | null} | null;
 }
 
-interface ReviewsData {
+interface SnapshotData {
   repository: {
-    pullRequest: {
-      reviews: {
-        nodes: Array<GraphReview | null>;
-        pageInfo: {hasNextPage: boolean; endCursor: string | null};
-      };
-    } | null;
+    pullRequest:
+      | (GraphPull & {
+          reviews: {
+            nodes: Array<GraphReview | null>;
+            pageInfo: {hasNextPage: boolean; endCursor: string | null};
+          };
+        })
+      | null;
   } | null;
 }
 
@@ -506,7 +516,7 @@ interface SubmissionData {
 const operationNames: Record<string, string> = {
   user: 'QuickApproveUser',
   pull: 'QuickApprovePull',
-  reviews: 'QuickApproveReviews',
+  snapshot: 'QuickApproveSnapshot',
   approve: 'QuickApproveApprove',
   submitReview: 'QuickApproveSubmitReview',
 };
@@ -515,18 +525,21 @@ const userQuery = `query QuickApproveUser {
   viewer { databaseId login }
 }`;
 
+const pullFields = `      id fullDatabaseId state merged headRefOid
+      author { ... on User { databaseId } }`;
+
 const pullQuery = `query QuickApprovePull($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      id fullDatabaseId state merged headRefOid
-      author { ... on User { databaseId } }
+${pullFields}
     }
   }
 }`;
 
-const reviewsQuery = `query QuickApproveReviews($owner: String!, $name: String!, $number: Int!, $author: String!, $cursor: String) {
+const snapshotQuery = `query QuickApproveSnapshot($owner: String!, $name: String!, $number: Int!, $author: String!, $cursor: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+${pullFields}
       reviews(first: 100, after: $cursor, author: $author) {
         nodes {
           id fullDatabaseId state

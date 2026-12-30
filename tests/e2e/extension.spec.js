@@ -156,7 +156,7 @@ async function launchContext({viewport = {width: 1440, height: 900}, deviceScale
           },
         },
       });
-    expect(operation).toBe('QuickApproveReviews');
+    expect(operation).toBe('QuickApproveSnapshot');
     if (server.reviews.length && /\bcommit\s*\{/.test(payload.query)) {
       return route.fulfill({
         json: {
@@ -175,6 +175,7 @@ async function launchContext({viewport = {width: 1440, height: 900}, deviceScale
         data: {
           repository: {
             pullRequest: {
+              ...(server.prByNumber?.[payload.variables.number] ?? server.pr),
               reviews: {
                 nodes: server.reviews.filter(
                   (review) => review.author?.login === payload.variables.author,
@@ -264,40 +265,37 @@ test('PR tabs share four read tickets and queued tabs finish when tickets return
   for (const page of pages) {
     await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeEnabled();
   }
-  expect(server.readRequests).toBe(12);
+  expect(server.readRequests).toBe(6);
 });
 
-for (const operation of ['QuickApprovePull', 'QuickApproveReviews']) {
-  test(`page load recovers from a stalled ${operation} body`, async () => {
-    await connect();
-    await context.serviceWorkers()[0].evaluate((operation) => {
-      const fetch = self.fetch.bind(self);
-      self.fetch = async (url, init) => {
-        const response = await fetch(url, init);
-        if (!init?.body || JSON.parse(init.body).operationName !== operation) return response;
-        self.fetch = fetch;
-        // Headers arrived, but the body stays pending until the request is aborted.
-        return new Response(
-          new ReadableStream({
-            start(controller) {
-              init.signal.addEventListener('abort', () => controller.error(init.signal.reason));
-            },
-          }),
-        );
-      };
-    }, operation);
-    const page = await prPage();
-    await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeVisible({
-      timeout: 3000,
-    });
-    expect(server.requests.filter((request) => request.operationName === operation)).toHaveLength(
-      2,
-    );
-    expect(server.posts).toHaveLength(0);
+test('page load recovers from a stalled snapshot body', async () => {
+  const operation = 'QuickApproveSnapshot';
+  await connect();
+  await context.serviceWorkers()[0].evaluate((operation) => {
+    const fetch = self.fetch.bind(self);
+    self.fetch = async (url, init) => {
+      const response = await fetch(url, init);
+      if (!init?.body || JSON.parse(init.body).operationName !== operation) return response;
+      self.fetch = fetch;
+      // Headers arrived, but the body stays pending until the request is aborted.
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            init.signal.addEventListener('abort', () => controller.error(init.signal.reason));
+          },
+        }),
+      );
+    };
+  }, operation);
+  const page = await prPage();
+  await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeVisible({
+    timeout: 3000,
   });
-}
+  expect(server.requests.filter((request) => request.operationName === operation)).toHaveLength(2);
+  expect(server.posts).toHaveLength(0);
+});
 
-test('a late original pull wins while its hedge is pending', async () => {
+test('a late original snapshot wins while its hedge is pending', async () => {
   await connect();
   const worker = context.serviceWorkers()[0];
   await worker.evaluate(() => {
@@ -305,7 +303,7 @@ test('a late original pull wins while its hedge is pending', async () => {
     let finishOriginal;
     self.fetch = async (url, init) => {
       const response = await fetch(url, init);
-      if (!init?.body || JSON.parse(init.body).operationName !== 'QuickApprovePull')
+      if (!init?.body || JSON.parse(init.body).operationName !== 'QuickApproveSnapshot')
         return response;
       if (!finishOriginal) {
         const bytes = await response.arrayBuffer();
@@ -331,7 +329,7 @@ test('a late original pull wins while its hedge is pending', async () => {
     timeout: 3000,
   });
   expect(await worker.evaluate(() => self.hedgeSignal.aborted)).toBe(true);
-  expect(server.requests.filter((r) => r.operationName === 'QuickApprovePull')).toHaveLength(2);
+  expect(server.requests.filter((r) => r.operationName === 'QuickApproveSnapshot')).toHaveLength(2);
   expect(server.posts).toHaveLength(0);
 });
 
@@ -359,7 +357,7 @@ test('approval status recovers when a response body and worker timers are delaye
     const fetch = self.fetch.bind(self);
     self.fetch = async (url, init) => {
       const response = await fetch(url, init);
-      if (!init?.body || JSON.parse(init.body).operationName !== 'QuickApprovePull')
+      if (!init?.body || JSON.parse(init.body).operationName !== 'QuickApproveSnapshot')
         return response;
       self.fetch = fetch;
       // Headers arrive, but the body reader does not settle when fetch is aborted.
@@ -372,7 +370,7 @@ test('approval status recovers when a response body and worker timers are delaye
     timeout: 3500,
   });
   expect(
-    server.requests.filter((request) => request.operationName === 'QuickApprovePull'),
+    server.requests.filter((request) => request.operationName === 'QuickApproveSnapshot'),
   ).toHaveLength(2);
   expect(server.posts).toHaveLength(0);
 });
@@ -391,7 +389,7 @@ test('approval status retries when a stalled body exhausts the request deadline'
     };
     self.fetch = async (url, init) => {
       const response = await fetch(url, init);
-      if (!init?.body || JSON.parse(init.body).operationName !== 'QuickApprovePull')
+      if (!init?.body || JSON.parse(init.body).operationName !== 'QuickApproveSnapshot')
         return response;
       self.fetch = fetch;
       AbortSignal.timeout = timeout;
@@ -406,7 +404,7 @@ test('approval status retries when a stalled body exhausts the request deadline'
   const page = await prPage();
   await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeEnabled();
   expect(
-    server.requests.filter((request) => request.operationName === 'QuickApprovePull'),
+    server.requests.filter((request) => request.operationName === 'QuickApproveSnapshot'),
   ).toHaveLength(2);
   expect(server.posts).toHaveLength(0);
 });
@@ -483,7 +481,7 @@ for (const [update, apply] of Object.entries(liveHeadUpdates)) {
     const approve = page.getByRole('button', {name: 'Quick approve', exact: true});
     await expect(approve).toBeVisible();
     const pullReads = () =>
-      server.requests.filter(({query}) => /query QuickApprovePull\b/.test(query)).length;
+      server.requests.filter(({query}) => /query QuickApproveSnapshot\b/.test(query)).length;
     const readsBefore = pullReads();
 
     const latestHead = 'b'.repeat(40);
@@ -754,16 +752,12 @@ test('PR-only token stays approved after refresh without reading review commits'
   expect(server.posts).toEqual([{pullRequestId: 'PR_99', commitOid: sha}]);
   expect(
     new Set(server.requests.map(({query}) => query.match(/(?:query|mutation)\s+(\w+)/)[1])),
-  ).toEqual(
-    new Set(['QuickApproveUser', 'QuickApprovePull', 'QuickApproveReviews', 'QuickApproveApprove']),
-  );
+  ).toEqual(new Set(['QuickApproveUser', 'QuickApproveSnapshot', 'QuickApproveApprove']));
   for (const request of server.requests) {
     expect(request.path).toBe('/graphql');
     expect(request.method).toBe('POST');
     expect(request.query).not.toMatch(/\b(?:location|body|title)\b/);
-    if (/query QuickApprovePull\b/.test(request.query))
-      expect(request.variables).toEqual({owner: 'example', name: 'widget', number: 23});
-    if (/query QuickApproveReviews\b/.test(request.query))
+    if (/query QuickApproveSnapshot\b/.test(request.query))
       expect(request.variables).toEqual({
         owner: 'example',
         name: 'widget',
@@ -787,7 +781,7 @@ test('review state belongs to the connected reviewer', async () => {
   ];
   const page = await prPage();
   await expect(page.getByRole('button', {name: 'You approved this PR', exact: true})).toBeVisible();
-  const reviews = server.requests.filter(({query}) => /query QuickApproveReviews\b/.test(query));
+  const reviews = server.requests.filter(({query}) => /query QuickApproveSnapshot\b/.test(query));
   expect(reviews.length).toBeGreaterThan(0);
   for (const request of reviews) {
     expect(request.variables.author).toBe('reviewer');
@@ -1494,12 +1488,12 @@ test('diff hash updates preserve an in-flight approval check', async () => {
   }
   release();
   await expect(control).toHaveAttribute('data-state', 'available');
-  expect(server.readRequests).toBe(2);
+  expect(server.readRequests).toBe(1);
   // Replacing history state at the same URL must preserve the accepted view too.
   await page.evaluate(() => history.replaceState({scroll: 100}, '', location.href));
   await page.evaluate(() => new Promise(requestAnimationFrame));
   await expect(control).toHaveAttribute('data-state', 'available');
-  expect(server.readRequests).toBe(2);
+  expect(server.readRequests).toBe(1);
 });
 
 test('restoring a cached PR replaces a state request whose reply was lost', async () => {
