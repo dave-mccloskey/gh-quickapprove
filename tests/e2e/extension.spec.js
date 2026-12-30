@@ -1232,7 +1232,7 @@ test('ongoing page updates cannot starve a slow approval-state response', async 
   });
   releaseRead();
   await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeVisible();
-  expect(server.readRequests).toBeLessThan(6);
+  expect(server.readRequests).toBe(1);
   expect(server.posts).toHaveLength(0);
 });
 
