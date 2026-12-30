@@ -69,7 +69,9 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
         records.some((record) =>
           record.type === 'characterData'
             ? root.previousElementSibling?.contains(record.target) ||
-              record.target.parentElement?.closest('#prs-commits-anchor-tab')
+              record.target.parentElement?.closest(
+                '#prs-commits-anchor-tab, title, [class^="prc-StateLabel-StateLabel"]',
+              )
             : !root.contains(record.target) && !panel?.contains(record.target),
         )
       )
@@ -473,6 +475,25 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
       showPanel();
   }
 
+  // Page hints affect only the disabled control. Only a worker response can supply an action.
+  function loadingHint() {
+    const state = controller.pageState;
+    if (state === 'merged' || state === 'closed')
+      return {icon: state, label: `This PR appears ${state}. Checking approval…`};
+
+    const title = document.title.match(/ by ([\w-]+) · Pull Request #(\d+) · ([\w.-]+\/[\w.-]+)$/i);
+    const context = controller.context;
+    if (
+      title &&
+      context &&
+      context.route.toLowerCase() === `/${title[3]}/pull/${title[2]}`.toLowerCase() &&
+      context.pageUser.toLowerCase() === title[1].toLowerCase()
+    )
+      return {icon: 'lock', label: 'This appears to be your PR. Checking approval…'};
+
+    return {icon: 'available', label: controller.view.label};
+  }
+
   function render() {
     if (!button) return;
     const kind = controller.phase === 'approving' ? 'busy' : controller.view.kind;
@@ -490,12 +511,13 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
       stateSince = performance.now();
       stallWatchdog.start();
     }
+    const hint = kind === 'loading' ? loadingHint() : undefined;
     const label =
       controller.phase === 'approving'
         ? controller.reviewId
           ? 'Submitting review…'
           : 'Approving…'
-        : controller.view.label;
+        : (hint?.label ?? controller.view.label);
     const disabled = [
       'loading',
       'busy',
@@ -516,19 +538,20 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
     else button.removeAttribute('aria-keyshortcuts');
     button.setAttribute('aria-busy', String(['loading', 'busy'].includes(kind)));
     const iconName =
-      kind === 'available' && controller.view.reviewId
+      hint?.icon ??
+      (kind === 'available' && controller.view.reviewId
         ? controller.view.action === 'approve'
           ? 'approve-review'
           : (controller.view.action ?? 'available')
         : ['setup', 'invalid'].includes(kind)
           ? 'key'
-          : ['loading', 'busy'].includes(kind)
+          : kind === 'busy'
             ? 'spinner'
             : ['own', 'pending', 'account', 'access'].includes(kind)
               ? 'lock'
               : ['error', 'uncertain', 'changed', 'canceled'].includes(kind)
                 ? 'alert'
-                : kind;
+                : kind);
     if (button.dataset.icon !== iconName) {
       button.dataset.icon = iconName;
       button.replaceChildren(makeIcon(iconName));
