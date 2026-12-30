@@ -209,6 +209,7 @@
   display: inline-flex;
   margin-inline-start: 6px;
 }
+.qa-root[hidden],
 .qa-stack[hidden] {
   display: none;
 }
@@ -240,17 +241,4 @@
 .qa-stack a:focus-visible {
   outline: 2px solid var(--focus-outlineColor, #4493f8);
   z-index: 1;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .qa-stack[data-state='loading'] svg {
-    animation: qa-stack-pulse 1.2s ease-in-out infinite alternate;
-  }
-}
-@keyframes qa-stack-pulse {
-  from {
-    opacity: 0.35;
-  }
-  to {
-    opacity: 1;
-  }
 }

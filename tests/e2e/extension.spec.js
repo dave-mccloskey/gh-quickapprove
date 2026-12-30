@@ -2304,6 +2304,11 @@ test('stack navigation loads independently and opens the merged neighbor', async
     await expect(page.getByRole('button', {name: 'Quick approve', exact: true})).toBeEnabled();
     await expect(page.getByRole('link', {name: 'Checking stack…'})).toHaveCount(2);
     await expect(page.getByRole('link', {name: 'Checking stack…'}).first()).toBeDisabled();
+    expect(
+      await page
+        .locator('.qa-stack')
+        .evaluate((stack) => stack.getAnimations({subtree: true}).length),
+    ).toBe(0);
   } finally {
     release();
   }
@@ -2321,6 +2326,51 @@ test('stack navigation loads independently and opens the merged neighbor', async
   const up = page.getByRole('link', {name: 'Upstack to #23'});
   server.stackEntry = null;
   await up.click();
+  await expect(page.getByRole('link', {name: 'No stack for this PR'})).toHaveCount(2);
+});
+
+test('approval keeps the stack links in place while refreshing the same PR', async () => {
+  await connect();
+  server.stackEntry = {
+    stack: {
+      entries: {
+        nodes: [
+          {pullRequest: {number: 23, merged: false}},
+          {pullRequest: {number: 47, merged: false}},
+        ],
+      },
+    },
+  };
+  await context.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector('.qa-button')?.getClientRects().length) return;
+      window.stackVisibleAtMount = Boolean(
+        document.querySelector('.qa-stack')?.getClientRects().length,
+      );
+      observer.disconnect();
+    });
+    observer.observe(document, {subtree: true, childList: true, attributeFilter: ['hidden']});
+  });
+  const page = await prPage();
+  const up = page.getByRole('link', {name: 'Upstack to #47'});
+  await expect(up).toBeVisible();
+  expect(await page.evaluate(() => window.stackVisibleAtMount)).toBe(true);
+  let release;
+  server.stackGate = new Promise((resolve) => {
+    release = resolve;
+  });
+  try {
+    const refreshing = context.waitForEvent('request', (request) =>
+      request.url().includes('/stacks?'),
+    );
+    await page.getByRole('button', {name: 'Quick approve', exact: true}).click();
+    await refreshing;
+    await expect(page.getByRole('button', {name: 'You approved this PR'})).toBeVisible();
+    await expect(up).toHaveAttribute('href', '/example/widget/pull/47');
+    server.stackEntry = null;
+  } finally {
+    release();
+  }
   await expect(page.getByRole('link', {name: 'No stack for this PR'})).toHaveCount(2);
 });
 
