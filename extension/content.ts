@@ -274,7 +274,7 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
     });
     button.addEventListener('focus', () => showTooltip());
     button.addEventListener('blur', () => hideTooltip());
-    stackGroup.hidden = true;
+    root.hidden = true;
     stackGroup.className = 'qa-stack';
     stackGroup.setAttribute('role', 'group');
     stackGroup.setAttribute('aria-label', 'Stack navigation');
@@ -304,14 +304,20 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
       route === prRoute() &&
       user === pageUser() &&
       generation === controller.epoch;
-    updateStack('loading', 'Checking stack…');
+    // Mount both controls together. If the worker stalls, show the default layout.
+    if (request === 1)
+      setTimeout(() => {
+        root.hidden = false;
+      }, 100);
     const message = {pageUser: user, generation};
     let result: import('./model.js').ViewState;
     try {
       const preference = await send({op: 'stackPreference', ...message});
       if (!current()) return;
       if (preference.kind !== 'preferences') throw new Error('Stack preference unavailable');
+      if (stackGroup.hidden) updateStack('loading', 'Checking stack…');
       stackGroup.hidden = preference.stackEnabled === false;
+      root.hidden = false;
       if (stackGroup.hidden) {
         if (stackGroup.contains(tooltipAnchor)) hideTooltip();
         return;
@@ -321,6 +327,7 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
       result = {kind: 'error', label: 'Stack unavailable'};
     }
     if (!current()) return;
+    root.hidden = false;
     if (result.kind === 'stack') updateStack('ready', 'No stack for this PR', result.stack);
     else updateStack('error', 'Stack unavailable');
   }
@@ -368,6 +375,7 @@ declare const quickApproveTiming: typeof import('./timing.js').timing;
     controller = transitionController(controller, event);
     if (controller === previous) return Promise.resolve();
     if (controller.epoch !== previous.epoch) {
+      updateStack('loading', 'Checking stack…');
       closePanel();
       hideTooltip();
     }
