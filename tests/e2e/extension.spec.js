@@ -1216,6 +1216,41 @@ test('failed token removal keeps the connection and exposes an actionable error'
   await expect(settings.getByRole('button', {name: 'Remove token', exact: true})).toBeVisible();
 });
 
+test('page hints are immediate and disabled until the worker verifies the PR', async () => {
+  await connect();
+  let release;
+  server.readGate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const page = await prPage();
+  const button = page.locator('[data-quickapprove-root] button');
+  try {
+    await expect(button).toHaveAttribute('data-icon', 'available');
+    await expect(button).toHaveAttribute('aria-busy', 'true');
+    await expect(button).toBeDisabled();
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Shift+L');
+    await page.evaluate(() => {
+      document.title = 'Update by reviewer · Pull Request #23 · example/widget';
+    });
+    await expect(button).toHaveAttribute('data-icon', 'lock');
+    for (const state of ['Closed', 'Merged']) {
+      await page.locator('[class^="prc-StateLabel-StateLabel"]').evaluate((badge, state) => {
+        badge.textContent = state;
+      }, state);
+      await expect(button).toHaveAttribute('data-icon', state.toLowerCase());
+      await expect(button).toHaveAccessibleName(new RegExp(state, 'i'));
+      await expect(button).toBeDisabled();
+    }
+  } finally {
+    release();
+  }
+  await expect(button).toHaveAccessibleName('Quick approve');
+  await expect(button).toBeEnabled();
+  expect(server.posts).toHaveLength(0);
+});
+
 test('ongoing page updates cannot starve a slow approval-state response', async () => {
   await connect();
   let releaseRead;
