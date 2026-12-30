@@ -1228,16 +1228,22 @@ test('page hints are immediate and disabled until the worker verifies the PR', a
     await expect(button).toHaveAttribute('data-icon', 'available');
     await expect(button).toHaveAttribute('aria-busy', 'true');
     await expect(button).toBeDisabled();
+    await button.click({force: true});
     await button.focus();
     await page.keyboard.press('Enter');
     await page.keyboard.press('Shift+L');
     await page.evaluate(() => {
-      document.title = 'Update by reviewer · Pull Request #23 · example/widget';
+      document.querySelector('title').firstChild.data =
+        'Update by reviewer · Pull Request #23 · example/widget';
     });
     await expect(button).toHaveAttribute('data-icon', 'lock');
+    await page.evaluate(() => {
+      document.title = 'Update by reviewer · Pull Request #24 · example/widget';
+    });
+    await expect(button).toHaveAttribute('data-icon', 'available');
     for (const state of ['Closed', 'Merged']) {
       await page.locator('[class^="prc-StateLabel-StateLabel"]').evaluate((badge, state) => {
-        badge.textContent = state;
+        badge.firstChild.data = state;
       }, state);
       await expect(button).toHaveAttribute('data-icon', state.toLowerCase());
       await expect(button).toHaveAccessibleName(new RegExp(state, 'i'));
