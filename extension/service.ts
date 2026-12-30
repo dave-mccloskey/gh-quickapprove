@@ -354,16 +354,19 @@ export function createService({
     pageUser?: string,
     traceId?: string,
   ) {
-    emitDiagnostic(trace, 'service.phase', {traceId, phase: 'pull'}, target.key);
-    const pr = await api.pull(target, credential.token, traceId);
+    emitDiagnostic(trace, 'service.phase', {traceId, phase: 'snapshot'}, target.key);
+    const {pr, reviews} = await api.snapshot(
+      target,
+      credential.token,
+      credential.user.login,
+      traceId,
+    );
     if (
       !Number.isSafeInteger(pr.id) ||
       !Number.isSafeInteger(pr.user?.id) ||
       typeof pr.head?.sha !== 'string'
     )
       throw new Error('Invalid PR');
-    emitDiagnostic(trace, 'service.phase', {traceId, phase: 'reviews'}, target.key);
-    const reviews = await api.reviews(target, credential.token, credential.user.login, traceId);
     const attemptKey = `attempt:${credential.user.id}:${pr.id}`;
     let attempt = await storage.get<Attempt>(attemptKey);
     emitDiagnostic(

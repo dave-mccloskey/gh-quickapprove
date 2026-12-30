@@ -102,7 +102,12 @@ export interface GitHubApi {
   ): Promise<Pick<Review, 'id' | 'state'>>;
   user(token: string, traceId?: string): Promise<GitHubUser>;
   pull(target: PrTarget, token: string, traceId?: string): Promise<PullRequest>;
-  reviews(target: PrTarget, token: string, author: string, traceId?: string): Promise<Review[]>;
+  snapshot(
+    target: PrTarget,
+    token: string,
+    author: string,
+    traceId?: string,
+  ): Promise<{pr: PullRequest; reviews: Review[]}>;
   approve(
     pullRequestId: string,
     sha: string,

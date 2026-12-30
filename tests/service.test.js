@@ -99,7 +99,7 @@ function harness(overrides = {}) {
       return user;
     },
     pull: async () => pr,
-    reviews: async () => reviews,
+    snapshot: async () => ({pr: await api.pull(), reviews}),
     approve: async (target, sha, token) => {
       writes.push({target, sha, token});
       const result = {id: 101, user, state: 'APPROVED'};

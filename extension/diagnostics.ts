@@ -472,7 +472,7 @@ const CHOICE_FIELDS: Record<string, string[]> = {
     'getPreferences',
     'setPreferences',
   ],
-  endpoint: ['stack', 'user', 'pull', 'reviews', 'approve', 'submitReview'],
+  endpoint: ['stack', 'user', 'pull', 'reviews', 'snapshot', 'approve', 'submitReview'],
   state: [
     'stack',
     'loading',
@@ -501,6 +501,7 @@ const CHOICE_FIELDS: Record<string, string[]> = {
     'credential',
     'pull',
     'reviews',
+    'snapshot',
     'attempt',
     'reduce',
     'context',

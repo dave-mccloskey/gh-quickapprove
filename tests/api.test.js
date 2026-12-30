@@ -4,6 +4,14 @@ import {createApi} from '../dist/extension/api.js';
 import {timing} from '../dist/extension/timing.js';
 const target = {owner: 'acme', repo: 'widget', number: 23};
 const sha = 'a'.repeat(40);
+const pull = {
+  id: 'PR_test',
+  fullDatabaseId: '99',
+  state: 'OPEN',
+  merged: false,
+  author: {databaseId: 8},
+  headRefOid: sha,
+};
 const review = {
   fullDatabaseId: '11',
   state: 'APPROVED',
@@ -44,12 +52,7 @@ test('identity and PR queries receive only selected metadata', async () => {
       : response({
           repository: {
             pullRequest: {
-              id: 'PR_test',
-              fullDatabaseId: '99',
-              state: 'OPEN',
-              merged: false,
-              author: {databaseId: 8},
-              headRefOid: sha,
+              ...pull,
             },
           },
         });
@@ -76,6 +79,7 @@ test('review pagination follows opaque cursors only at the fixed destination', a
     return response({
       repository: {
         pullRequest: {
+          ...pull,
           reviews: {
             nodes: [review],
             pageInfo:
@@ -87,13 +91,33 @@ test('review pagination follows opaque cursors only at the fixed destination', a
       },
     });
   });
-  assert.equal((await api.reviews(target, 'fake-token', 'reviewer')).length, 2);
+  assert.equal((await api.snapshot(target, 'fake-token', 'reviewer')).reviews.length, 2);
   assert.ok(calls.every((call) => call.url === 'https://api.github.com/graphql'));
+  assert.match(calls[0].payload.query, /headRefOid/);
   assert.equal(calls[0].payload.variables.cursor, null);
   assert.equal(calls[0].payload.variables.author, 'reviewer');
   assert.match(calls[0].payload.query, /author: \$author/);
   assert.equal(calls[1].payload.variables.cursor, cursor);
   assert.doesNotMatch(calls[0].payload.query, /\b(body|location|title|email|url)\b/);
+});
+
+test('a snapshot rejects a head change between review pages', async () => {
+  const api = createApi(async (_, options) => {
+    const {cursor} = JSON.parse(options.body).variables;
+    return response({
+      repository: {
+        pullRequest: {
+          ...pull,
+          headRefOid: cursor ? 'b'.repeat(40) : sha,
+          reviews: {
+            nodes: [review],
+            pageInfo: {hasNextPage: !cursor, endCursor: 'next'},
+          },
+        },
+      },
+    });
+  });
+  await assert.rejects(api.snapshot(target, 'token', 'reviewer'), /changed during review/);
 });
 
 test('missing, repeating, or cyclic review cursors fail instead of losing reviews or looping', async () => {
@@ -103,6 +127,7 @@ test('missing, repeating, or cyclic review cursors fail instead of losing review
       response({
         repository: {
           pullRequest: {
+            ...pull,
             reviews: {
               nodes: [review],
               pageInfo: {hasNextPage: true, endCursor: cursors[count++]},
@@ -111,7 +136,7 @@ test('missing, repeating, or cyclic review cursors fail instead of losing review
         },
       }),
     );
-    await assert.rejects(api.reviews(target, 'fake-token', 'reviewer'));
+    await assert.rejects(api.snapshot(target, 'fake-token', 'reviewer'));
     assert.equal(count, cursors.length);
   }
 });
@@ -246,6 +271,7 @@ test('PR-only tokens can read existing approvals without Contents permission', a
     return response({
       repository: {
         pullRequest: {
+          ...pull,
           reviews: {
             nodes: [{fullDatabaseId: '11', state: 'APPROVED', author: {databaseId: 7}}],
             pageInfo: {hasNextPage: false, endCursor: null},
@@ -254,7 +280,7 @@ test('PR-only tokens can read existing approvals without Contents permission', a
       },
     });
   });
-  assert.deepEqual(await api.reviews(target, 'fake-token', 'reviewer'), [
+  assert.deepEqual((await api.snapshot(target, 'fake-token', 'reviewer')).reviews, [
     {id: 11, state: 'APPROVED', user: {id: 7, login: ''}},
   ]);
 });
@@ -394,7 +420,7 @@ test('a failed hedge leaves the original review read eligible and records timer 
     },
     (name, fields) => events.push({name, ...fields}),
   );
-  const pending = api.reviews(target, 'token', 'reviewer');
+  const pending = api.snapshot(target, 'token', 'reviewer');
   await new Promise((resolve) => setImmediate(resolve));
   t.mock.timers.tick(1250);
   trigger.abort();
@@ -410,8 +436,10 @@ test('a failed hedge leaves the original review read eligible and records timer 
   assert.equal(original.signal.aborted, false);
   const reviews = {nodes: [], pageInfo: {hasNextPage: false, endCursor: null}};
   original.body.enqueue(
-    new TextEncoder().encode(JSON.stringify({data: {repository: {pullRequest: {reviews}}}})),
+    new TextEncoder().encode(
+      JSON.stringify({data: {repository: {pullRequest: {...pull, reviews}}}}),
+    ),
   );
   original.body.close();
-  assert.deepEqual(await pending, []);
+  assert.deepEqual((await pending).reviews, []);
 });
